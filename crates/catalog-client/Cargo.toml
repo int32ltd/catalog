@@ -1,0 +1,12 @@
+[package]
+name = "catalog-client"
+description = "Rust client for the catalog API, for feeders, the CLI and WebAssembly front ends."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
