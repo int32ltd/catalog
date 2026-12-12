@@ -36,6 +36,12 @@ jobs:
           # only lets this app bypass the update restriction.
           PERSONAL_ACCESS_TOKEN: ${{ steps.cla-token.outputs.token }}
         with:
+          # The action writes signatures with PERSONAL_ACCESS_TOKEN (the app
+          # token above) only when a "remote" signature repository is set;
+          # otherwise it uses GITHUB_TOKEN, which the cla-signatures ruleset
+          # blocks. Point the remote at this repository.
+          remote-organization-name: ${{ github.repository_owner }}
+          remote-repository-name: ${{ github.event.repository.name }}
           path-to-signatures: signatures/cla.json
           path-to-document: https://github.com/${{ github.repository }}/blob/main/CLA.md
           branch: cla-signatures
