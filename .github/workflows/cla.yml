@@ -54,4 +54,5 @@ jobs:
           custom-pr-sign-comment: 'I have read the CLA Document and I hereby sign the CLA'
           custom-allsigned-prcomment: 'All contributors have signed the CLA. Thank you.'
           lock-pullrequest-aftermerge: false
-          # allowlist: 'dependabot[bot],renovate[bot]'
+          # Dependency-update bots cannot sign; their PRs only bump versions.
+          allowlist: 'dependabot[bot],renovate[bot]'
