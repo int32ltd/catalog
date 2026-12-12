@@ -61,6 +61,11 @@ cargo test
 
 The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 
+Database tests run when `CATALOG_TEST_DATABASE_URL` points at an empty
+database owned by a non-superuser with the four `<owner>_<role>` roles (see
+[`tests/sql/`](tests/sql/README.md)); CI provides one. Without it they are
+skipped.
+
 ## License
 
 [Apache License 2.0](./LICENSE). Contributions need the
