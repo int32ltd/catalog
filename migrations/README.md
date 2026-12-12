@@ -12,6 +12,7 @@ the design is in [`platform/docs/data-store`](https://github.com/int32ltd/platfo
 | `0003_graph.sql` | link integrity, ownership resolution, property merge |
 | `0004_write.sql` | `catalog.ingest`, `retract`, runs, the outbox |
 | `0005_access.sql` | `authz` projections, the `api` read surface, privileges |
+| `0006_serialize_membership_refresh.sql` | membership rebuilds run one at a time (concurrent privileged-link writes no longer collide) |
 
 Rules:
 
