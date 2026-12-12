@@ -1,0 +1,131 @@
+# Design decisions
+
+The decisions this repository starts from. Each one lists what was chosen,
+what else was considered, and why. The catalog's model, authorization and
+schema are designed in the platform repository
+([service catalog](https://github.com/int32ltd/platform/tree/main/docs/service-catalog),
+[data store](https://github.com/int32ltd/platform/tree/main/docs/data-store));
+this page covers only the server and its clients.
+
+## The server is a thin adapter over PostgreSQL
+
+Ownership resolution, visibility, ingestion and the change log are
+implemented in the database: `catalog.ingest`, the `api` views and functions,
+and `catalog.change_log`. The server authenticates the caller, opens a
+transaction that starts with `set local catalog.viewer = '<user ref>'`, calls
+the database, and translates the result.
+
+The one rule that matters most: every request made on behalf of a user runs
+in a transaction whose viewer is set first. `catalog-store` makes this
+structural. Its read and write calls are only reachable through a
+viewer-scoped transaction type, which can only be obtained by setting the
+viewer.
+
+## Envoy Gateway in front; the server verifies the token anyway
+
+| Concern | Now | Later, if needed |
+|---|---|---|
+| TLS | Envoy terminates it; plain HTTP/2 to the pod | `tls` feature on the server's listener (rustls) |
+| OIDC login | Envoy `SecurityPolicy`: OIDC for browsers, JWT for native apps and feeders | an `oidc` feature with login routes in the server |
+| Identity reaching the server | the bearer token, forwarded | the same |
+| Routing | `GRPCRoute` / `HTTPRoute` | none |
+
+The server verifies the forwarded JWT itself (signature against the
+provider's JWKS, issuer, audience) rather than trusting claim headers set by
+Envoy. That costs a cached key lookup, keeps a mis-routed or directly reached
+pod from accepting forged identity, and means removing Envoy changes nothing
+in the server. Trusted headers remain available as a configured alternative.
+Authentication sits behind an `Authenticator` trait in `catalog-auth` that
+returns a principal: a user or a source.
+
+## Wire protocol: protobuf, served as gRPC and gRPC-Web
+
+| Option | Why not chosen |
+|---|---|
+| **gRPC + gRPC-Web, one `.proto` contract** | chosen |
+| Connect protocol | attractive (JSON and binary from one schema), but the Rust server side is young; revisit later |
+| CBOR or MessagePack over REST | no shared schema across languages |
+| bincode or postcard | Rust only; feeders may not be |
+| Cap'n Proto or FlatBuffers | weak web and mobile support; zero-copy is not needed at this scale |
+
+Feeders and native apps use gRPC; browsers use gRPC-Web (server streaming
+only), from the same port via tonic and tonic-web. Mobile apps generate Swift
+and Kotlin clients from the same files. The MCP server speaks JSON-RPC, as
+the MCP specification requires, and is its own binary over the Rust client.
+
+Resource properties are `google.protobuf.Struct`. Kinds are data, so
+properties cannot have a static protobuf type; `Struct` is understood by
+every protobuf runtime. Everything around them (ref, kind, identifier,
+title, owners, freshness, version, redacted keys) is typed.
+
+## GraphQL is deferred
+
+The service catalog design names GraphQL for reads. Typed RPCs (`Get`,
+`Search`, `Context`, `WhoOwns`, `Neighbourhood`, `ChangesSince`) cover the
+documented use cases. A GraphQL layer can be added later as its own crate.
+
+## Feeders write through the API, as sources
+
+Feeders are standalone applications. They authenticate with a
+client-credentials JWT from the identity provider, the server maps that
+token to a `source`, and writes go through `catalog.ingest` on the feeder's
+behalf. Feeders hold no database credentials. This also answers the data
+store's open question on binding a connector to its source: the binding is
+made at the API.
+
+Writes are a client-streamed `Ingest` call within a run (`StartRun`,
+`Ingest`, `FinishRun`), committed every N rows per transaction.
+`catalog-feeder` wraps the run lifecycle, batching and retries.
+
+## Internal consumers read the database directly
+
+`openfga-sync`, scorecards and the Kafka relay read `catalog.change_log`
+through `catalog.poll_changes` with the consumer role, as the data store
+specifies. The API streams only the user-filtered `api.change` view, for user
+interfaces.
+
+## A token's subject maps to the user's external id
+
+The verified token's `sub` claim is matched to the `external_id` of a `user`
+resource, which gives the viewer ref. Emails change; the subject does not.
+
+## sqlx for database access
+
+Most calls are typed function calls. sqlx's offline mode keeps builds from
+needing a database.
+
+## The schema moves here
+
+The SQL in `platform/demos/data-store/sql` moves into `migrations/`, owned
+by `catalog-store`. The platform demo then loads the schema from this
+repository.
+
+## Crates
+
+```
+catalog-server ─► catalog-service ─► catalog-auth ─┐
+                         │       └──► catalog-store ┼─► catalog-core
+                         └──────────► catalog-proto │
+catalog-feeder ─► catalog-client ──► catalog-proto  │
+                         └──────────────────────────┘
+```
+
+`catalog-core` and `catalog-proto` have no server or database dependencies,
+so feeders and WebAssembly front ends can use them. Each boundary has a
+reason:
+
+- `proto` and `core` are what clients depend on;
+- `auth` is where TLS-adjacent and OIDC work lands when it moves into the
+  server;
+- `store` holds the viewer-scoped transaction rule;
+- `feeder` keeps run, batch and retry logic out of each feeder;
+- `server` is the only crate that knows about listeners.
+
+Planned: `catalog-mcp` (MCP server) and `catalog-actions` (self-service
+actions, the only crate that calls OpenFGA).
+
+## Open
+
+- Whether a Rust UI (Leptos, Dioxus, Tauri) shares crates with the server.
+  Either way, `catalog-core` and `catalog-proto` stay free of I/O, so it
+  stays possible.

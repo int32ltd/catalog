@@ -21,6 +21,8 @@ for the PostgreSQL schema the server sits on.
 - **Feeders are separate apps** that write through the API as sources. They
   hold no database credentials.
 
+The reasoning behind each choice is in [docs/decisions.md](docs/decisions.md).
+
 ## Crates
 
 | Crate | Role |
