@@ -33,6 +33,8 @@ jobs:
       # The schema is migrated as a non-superuser database owner, as on the
       # local environment and in production.
       CATALOG_TEST_DATABASE_URL: postgres://catalog:catalog@localhost:5432/catalog
+      # Creates a migrated, seeded template and a copy of it per test.
+      CATALOG_TEST_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
 
