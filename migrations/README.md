@@ -1,4 +1,25 @@
 # Migrations
 
-The catalog's PostgreSQL schema, owned by `crates/catalog-store`. It is to be moved
-here from [`platform/demos/data-store/sql`](https://github.com/int32ltd/platform/tree/main/demos/data-store/sql).
+The catalog's PostgreSQL schema, applied by sqlx and embedded in
+`catalog-store` (`catalog_store::MIGRATOR`). Moved from
+[`platform/demos/data-store/sql`](https://github.com/int32ltd/platform/tree/main/demos/data-store/sql);
+the design is in [`platform/docs/data-store`](https://github.com/int32ltd/platform/tree/main/docs/data-store).
+
+| Migration | Holds |
+|---|---|
+| `0001_roles.sql` | checks the `<owner>_api`, `_ingest`, `_consumer`, `_auditor` roles exist and the owner may `SET ROLE` to them |
+| `0002_schema.sql` | schemas, types, tables, indexes, change-log partitions |
+| `0003_graph.sql` | link integrity, ownership resolution, property merge |
+| `0004_write.sql` | `catalog.ingest`, `retract`, runs, the outbox |
+| `0005_access.sql` | `authz` projections, the `api` read surface, privileges |
+
+Rules:
+
+- Run as the database owner, which is not a superuser. The four roles must
+  exist first: on the local environment they come from `databaseRoles` in
+  `.localenv.yaml`; elsewhere create them `NOLOGIN` and grant them to the
+  owner `WITH SET TRUE`.
+- A merged migration never changes (sqlx checks each one's checksum). Change
+  the schema with a new file.
+- A change to the schema's shape also updates the schema page and
+  `docs/data-store/reference.md` in int32ltd/platform.
