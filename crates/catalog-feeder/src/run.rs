@@ -85,6 +85,22 @@ impl ChangeSet {
     pub fn is_empty(&self) -> bool {
         self.observations.is_empty() && self.retractions.is_empty() && self.cursors.is_empty()
     }
+
+    /// How many observations it holds.
+    pub fn observation_count(&self) -> usize {
+        self.observations.len()
+    }
+
+    /// How many retractions it holds.
+    pub fn retraction_count(&self) -> usize {
+        self.retractions.len()
+    }
+
+    /// Whether it changes nothing in the catalog: no observations and no
+    /// retractions. It may still move a cursor.
+    pub fn has_no_changes(&self) -> bool {
+        self.observations.is_empty() && self.retractions.is_empty()
+    }
 }
 
 /// What [`Feeder::apply`] did.

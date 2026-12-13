@@ -344,13 +344,26 @@ async fn poll_once(
         _ => *waiting = Waiting::No,
     }
     match poller.poll(cursor.clone()).await? {
+        Poll::Changes(changes) if changes.has_no_changes() => {
+            // Nothing new: the common case, so only at trace level. A moved
+            // cursor is still stored.
+            let moved = !changes.is_empty();
+            if moved {
+                feeder.apply(changes).await?;
+            }
+            tracing::trace!(stream, cursor_moved = moved, "polled: nothing new");
+        }
         Poll::Changes(changes) => {
+            let observed = changes.observation_count();
+            let retractions = changes.retraction_count();
             let applied = feeder.apply(changes).await?;
-            tracing::debug!(
+            tracing::info!(
                 stream,
+                observed,
                 written = applied.written,
+                retractions,
                 retracted = applied.retracted,
-                "polled"
+                "polled: changes applied"
             );
         }
         Poll::CursorExpired => {
