@@ -12,10 +12,12 @@ use axum::response::{IntoResponse, Response};
 include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
 
 /// The policy for the UI's pages: only this origin, and WebAssembly
-/// compilation; no inline script, no framing.
+/// compilation; no inline script, no framing. No `form-action`: browsers
+/// apply it to the redirect after a form is sent too, and signing out is a
+/// form whose answer redirects to the identity provider.
 pub const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
 style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; \
-base-uri 'none'; form-action 'self'";
+base-uri 'none'";
 
 /// Whether this binary carries the UI.
 pub fn embedded() -> bool {
