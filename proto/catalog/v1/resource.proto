@@ -1,0 +1,56 @@
+// Resources as the API returns them: one row of the api.resource view, as
+// the viewer is allowed to see it.
+syntax = "proto3";
+
+package catalog.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// A catalog resource. Everything except `properties` is typed; properties are
+// a Struct because kinds, and so their properties, are data.
+message Resource {
+  // "<kind>:<identifier>", for example "component:cart-service".
+  string ref = 1;
+  string kind = 2;
+  string identifier = 3;
+  string title = 4;
+
+  // Merged properties. Sensitive ones are left out unless
+  // `sensitive_visible` is true; their names are listed in `redacted`.
+  google.protobuf.Struct properties = 5;
+  // Sensitive properties the resource has but the viewer may not read.
+  repeated string redacted = 6;
+  // True when the viewer owns the resource or holds a privileged grant on its
+  // kind, and so sees sensitive properties and their provenance.
+  bool sensitive_visible = 7;
+
+  // Effective owners: team refs computed by the ownership resolver.
+  repeated string owners = 8;
+  // Property name -> id of the source whose value was applied.
+  map<string, string> provenance = 9;
+  // Source id -> when that source last reported the resource.
+  map<string, Freshness> freshness = 10;
+
+  // A placeholder created by a link to a resource no source has reported yet.
+  bool unmatched = 11;
+  // Increases on every change; usable for optimistic concurrency.
+  int64 version = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+// One source's view of a resource.
+message Freshness {
+  google.protobuf.Timestamp last_seen_at = 1;
+  // The source's last full sync did not report the resource.
+  bool stale = 2;
+}
+
+// A directed, named edge between two resources, both visible to the viewer.
+message Link {
+  string from = 1;
+  // Link name, as defined by the source kind, for example "ownedBy".
+  string name = 2;
+  string to = 3;
+}

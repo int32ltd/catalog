@@ -50,6 +50,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
 
+      # What clients share with the server must build for the browser.
+      - name: WebAssembly build (catalog-core, catalog-proto)
+        run: cargo build --locked --target wasm32-unknown-unknown -p catalog-core -p catalog-proto
+
       # What the local environment's databaseRoles creates: an owner that can't
       # create roles, and NOLOGIN <owner>_<role> roles it may SET ROLE to.
       - name: Create the database and roles

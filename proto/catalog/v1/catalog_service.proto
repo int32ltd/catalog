@@ -1,0 +1,100 @@
+// The catalog read API. Every call runs as the authenticated user (the
+// viewer); a resource the viewer may not see behaves exactly like one that
+// does not exist.
+//
+// Errors are gRPC status codes:
+//   INVALID_ARGUMENT   a malformed ref, query or limit
+//   NOT_FOUND          no such resource, or not visible to the viewer
+//   UNAUTHENTICATED    no valid token
+//   PERMISSION_DENIED  a valid token that is not a known user
+//   UNAVAILABLE        the database is unreachable; safe to retry
+syntax = "proto3";
+
+package catalog.v1;
+
+import "catalog/v1/resource.proto";
+
+service CatalogService {
+  // One resource by ref.
+  rpc GetResource(GetResourceRequest) returns (GetResourceResponse);
+  // Full-text search over identifiers and titles, best match first.
+  rpc SearchResources(SearchResourcesRequest) returns (SearchResourcesResponse);
+  // Who owns a resource, and the chain of links that makes them the owner.
+  rpc WhoOwns(WhoOwnsRequest) returns (WhoOwnsResponse);
+  // A bounded neighbourhood around one or more resources, for agents and
+  // overview pages: resources nearest first, and the links between them.
+  rpc GetContext(GetContextRequest) returns (GetContextResponse);
+}
+
+message GetResourceRequest {
+  string ref = 1;
+}
+
+message GetResourceResponse {
+  Resource resource = 1;
+}
+
+message SearchResourcesRequest {
+  // Web-search syntax: words, "quoted phrases", -excluded, or.
+  string query = 1;
+  // Only resources of this kind; empty for all kinds.
+  string kind = 2;
+  // At most this many results: 1 to 100, 0 for the default of 20.
+  int32 limit = 3;
+}
+
+message SearchResourcesResponse {
+  repeated Resource resources = 1;
+}
+
+message WhoOwnsRequest {
+  string ref = 1;
+}
+
+message WhoOwnsResponse {
+  // One entry per (owner, path); an owner reached by two paths appears twice.
+  repeated OwnershipPath paths = 1;
+}
+
+// How ownership reaches a resource: from the resource itself to the owning
+// team, one step per link followed.
+message OwnershipPath {
+  // Team ref.
+  string owner = 1;
+  // steps[0] is the resource asked about; the last step is the owner.
+  repeated PathStep steps = 2;
+}
+
+message PathStep {
+  // Empty when the viewer may not see this resource.
+  string ref = 1;
+  // True when `ref` is withheld.
+  bool hidden = 2;
+  // Name of the link followed to reach this step; empty for the first step.
+  string via = 3;
+}
+
+message GetContextRequest {
+  // Refs to start from. Those the viewer cannot see are ignored.
+  repeated string focus = 1;
+  // Links to follow outwards, in either direction: 0 to 5, default 2. The
+  // default applies only when the field is absent, so 0 means "focus only".
+  optional int32 depth = 2;
+  // Resources to return at most: 1 to 500, 0 for the default of 60.
+  int32 max_resources = 3;
+}
+
+message GetContextResponse {
+  // Nearest first, then by ref.
+  repeated ContextResource resources = 1;
+  // Links between returned resources only.
+  repeated Link links = 2;
+  // More resources were in reach than `max_resources`.
+  bool truncated = 3;
+}
+
+message ContextResource {
+  Resource resource = 1;
+  // Links from the nearest focus resource; 0 for a focus resource.
+  int32 depth = 2;
+}
