@@ -10,3 +10,23 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+catalog-auth.workspace = true
+catalog-core.workspace = true
+catalog-proto.workspace = true
+catalog-service.workspace = true
+catalog-store.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tonic = { workspace = true, features = ["transport", "router"] }
+tonic-health.workspace = true
+tonic-reflection.workspace = true
+tonic-web.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+catalog-test-db.workspace = true
+prost.workspace = true
+reqwest.workspace = true

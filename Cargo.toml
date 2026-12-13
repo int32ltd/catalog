@@ -22,6 +22,7 @@ async-trait = "0.1.92"
 catalog-auth = { path = "crates/catalog-auth" }
 catalog-core = { path = "crates/catalog-core" }
 catalog-proto = { path = "crates/catalog-proto" }
+catalog-service = { path = "crates/catalog-service" }
 catalog-store = { path = "crates/catalog-store" }
 catalog-test-db = { path = "crates/catalog-test-db" }
 http = "1.6.0"
@@ -37,6 +38,10 @@ chrono = { version = "0.4.44", default-features = false, features = ["std", "clo
 serde_json = "1.0.157"
 tonic = { version = "0.14.10", default-features = false, features = ["codegen"] }
 tonic-prost = "0.14.10"
+tonic-health = { version = "0.14.10", default-features = false }
+tonic-reflection = { version = "0.14.10", default-features = false, features = ["server"] }
+tonic-web = "0.14.10"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 tonic-prost-build = { version = "0.14.10", default-features = false }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs-native-roots", "postgres", "migrate", "macros", "json", "chrono"] }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time", "sync", "net", "io-util"] }

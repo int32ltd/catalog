@@ -1,0 +1,24 @@
+# What the catalog API server needs from the local kind environment
+# (localenv): `localenv apps apply` creates the namespace, the database and
+# its roles, a ZITADEL client and the HTTPS route; `image` and `deploy`
+# build and run deploy/local. See deploy/README.md.
+name: catalog
+database: true
+# The schema separates privileges (migrations/0001_roles.sql). The owner
+# can't create roles on the shared cluster, so localenv creates these NOLOGIN
+# roles, catalog_<role>, and lets the owner SET ROLE to them.
+databaseRoles: [api, ingest, consumer, auditor]
+# A ZITADEL project and client. The server only verifies tokens; this gives
+# the issuer and the audiences to accept (project id and client id). The
+# redirect is for the web UI that will log people in.
+oidc:
+  kind: spa
+  redirectUris: [https://catalog.dev.test/auth/callback]
+# https://catalog.dev.test → Service catalog:8080, spoken as h2c (see
+# deploy/local/service.yaml), so gRPC and gRPC-Web both pass.
+expose:
+  - host: catalog
+    service: catalog
+    port: 8080
+deploy:
+  kustomize: deploy/local

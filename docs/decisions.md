@@ -88,6 +88,23 @@ interfaces.
 
 The verified token's `sub` claim is matched to the `external_id` of a `user`
 resource, which gives the viewer ref. Emails change; the subject does not.
+The match is per identity source (`CATALOG_IDENTITY_SOURCE`): only external
+ids reported by the identity provider's connector count, so another source
+can't make a subject into a login.
+
+## Health follows the database; liveness doesn't
+
+Readiness is the gRPC health status of `catalog.v1.CatalogService`, which
+follows a database ping. Liveness is the overall status, which stays
+SERVING: a database outage takes pods out of rotation rather than
+restarting them all at once.
+
+## One HTTPRoute with an h2c backend, not a GRPCRoute
+
+The local environment exposes the server with an `HTTPRoute` to a Service
+whose port is `appProtocol: kubernetes.io/h2c`. Native gRPC and gRPC-Web
+(which browsers may send over HTTP/1.1) then share one route and one
+hostname; a `GRPCRoute` would match native gRPC only.
 
 ## sqlx for database access
 

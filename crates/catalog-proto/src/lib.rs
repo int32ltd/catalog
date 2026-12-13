@@ -9,3 +9,9 @@ pub mod v1 {
     #![allow(missing_docs, clippy::all)]
     tonic::include_proto!("catalog.v1");
 }
+
+/// The encoded `FileDescriptorSet` of every file in `proto/`, including the
+/// well-known types they import. Servers hand it to gRPC reflection so tools
+/// like grpcurl can call the API without the `.proto` files.
+pub const FILE_DESCRIPTOR_SET: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/catalog_descriptor.bin"));
