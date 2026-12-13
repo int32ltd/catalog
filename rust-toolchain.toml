@@ -1,3 +1,5 @@
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
+# catalog-core and catalog-proto must build for browsers (CI checks it).
+targets = ["wasm32-unknown-unknown"]

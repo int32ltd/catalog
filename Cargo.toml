@@ -18,5 +18,12 @@ missing_docs = "warn"
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
+prost = "0.14.6"
+prost-types = "0.14.6"
+protox = "0.10.0"
+thiserror = "2.0.21"
+tonic = { version = "0.14.10", default-features = false, features = ["codegen"] }
+tonic-prost = "0.14.10"
+tonic-prost-build = { version = "0.14.10", default-features = false }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "migrate", "macros"] }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time"] }

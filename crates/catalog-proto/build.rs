@@ -1,0 +1,21 @@
+//! Compiles `proto/` with protox (pure Rust, no `protoc`) and generates the
+//! messages, the server trait and the client with tonic-prost-build.
+//!
+//! No transport code is generated: the client works over any tonic channel,
+//! including tonic-web-wasm-client in the browser.
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let root = "../../proto";
+    let files = [
+        "catalog/v1/resource.proto",
+        "catalog/v1/catalog_service.proto",
+    ];
+    for f in &files {
+        println!("cargo:rerun-if-changed={root}/{f}");
+    }
+    let fds = protox::compile(files, [root])?;
+    tonic_prost_build::configure()
+        .build_transport(false)
+        .compile_fds(fds)?;
+    Ok(())
+}
