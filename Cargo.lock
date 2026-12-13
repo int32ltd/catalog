@@ -99,6 +99,8 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "itoa",
  "matchit",
  "memchr",
@@ -107,9 +109,11 @@ dependencies = [
  "pin-project-lite",
  "serde_core",
  "sync_wrapper",
+ "tokio",
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -128,6 +132,7 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -222,9 +227,16 @@ dependencies = [
 name = "catalog-feeder"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "aws-lc-rs",
+ "axum",
+ "bytes",
  "catalog-client",
  "catalog-server",
  "catalog-test-db",
+ "hex",
+ "reqwest",
+ "serde",
  "serde_json",
  "sqlx",
  "tokio",

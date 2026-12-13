@@ -70,7 +70,7 @@ impl RetryPolicy {
 
 /// Between half and all of `d`, so feeders restarted together don't retry
 /// in lockstep.
-fn jitter(d: Duration) -> Duration {
+pub(crate) fn jitter(d: Duration) -> Duration {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|t| t.subsec_nanos())
