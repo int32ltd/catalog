@@ -178,9 +178,16 @@ impl Poller for ZitadelSource {
             return Ok(Poll::CursorExpired);
         };
         let events = self.api.events_since(cursor.from, EVENTS_PER_POLL).await?;
+        tracing::trace!(from = %cursor.from, events = events.len(), "read ZITADEL events");
         let Some(last) = events.iter().map(|e| e.created).max() else {
             return Ok(Poll::Changes(ChangeSet::new()));
         };
+        tracing::debug!(
+            events = events.len(),
+            from = %cursor.from,
+            to = %last,
+            "ZITADEL events since the cursor; re-reading users and grants"
+        );
         let changed_users: BTreeSet<&str> = events
             .iter()
             .filter(|e| e.aggregate_type == "user")

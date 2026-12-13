@@ -179,6 +179,7 @@ None of its environment variables is a secret:
 | `POLL_INTERVAL_SECS` | `30` | events polls: how quickly changes arrive |
 | `LOG_FORMAT` | text | `json` for JSON lines |
 | `SSL_CERT_FILE` | system roots | CA bundle for ZITADEL |
+| `RUST_LOG` | `info` | log filter. Polls that change something log at info; polls that find nothing at trace (`RUST_LOG=info,catalog_feeder=trace,catalog_feeder_zitadel=trace`) |
 
 What it writes and how it stays current: the crate documentation of
 [`catalog-feeder-zitadel`](../crates/catalog-feeder-zitadel/src/lib.rs).
