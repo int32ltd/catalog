@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog
+spec:
+  selector: {app: catalog}
+  ports:
+    - name: grpc
+      port: 8080
+      targetPort: grpc
+      # Envoy Gateway talks HTTP/2 cleartext to the pod, which gRPC needs.
+      # gRPC-Web from browsers arrives at Envoy over HTTP/1.1 or HTTP/2 and
+      # is passed through; the server translates it.
+      appProtocol: kubernetes.io/h2c

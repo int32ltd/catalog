@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  labels: {app: catalog}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: catalog}
+  template:
+    metadata:
+      labels: {app: catalog}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532    # distroless "nonroot"
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: catalog
+          image: catalog
+          ports:
+            - {name: grpc, containerPort: 8080}
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: catalog-db, key: uri}}
+            # Verify the database server's certificate (verify-full).
+            - name: CATALOG_DATABASE_CA_FILE
+              value: /etc/dev-test-ca/ca.crt
+            # Multiple replicas are safe: sqlx takes an advisory lock.
+            - name: CATALOG_MIGRATE
+              value: "true"
+            - name: CATALOG_JWT_ISSUER
+              valueFrom: {secretKeyRef: {name: catalog-oidc, key: issuer}}
+            - name: OIDC_PROJECT_ID
+              valueFrom: {secretKeyRef: {name: catalog-oidc, key: project_id}}
+            - name: OIDC_CLIENT_ID
+              valueFrom: {secretKeyRef: {name: catalog-oidc, key: client_id}}
+            # ZITADEL access tokens name the project and the client as audiences.
+            - name: CATALOG_JWT_AUDIENCES
+              value: $(OIDC_PROJECT_ID),$(OIDC_CLIENT_ID)
+            # Users log in through ZITADEL; their token subject is matched to
+            # the external id this source reported for them.
+            - name: CATALOG_IDENTITY_SOURCE
+              value: zitadel
+            - name: CATALOG_LOG_FORMAT
+              value: json
+            # Trust *.dev.test (the issuer) and the database server's CA.
+            - name: SSL_CERT_FILE
+              value: /etc/dev-test-ca/ca.crt
+          volumeMounts:
+            - {name: dev-test-ca, mountPath: /etc/dev-test-ca, readOnly: true}
+          readinessProbe:
+            grpc: {port: 8080, service: catalog.v1.CatalogService}
+            periodSeconds: 5
+          livenessProbe:
+            grpc: {port: 8080}
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: dev-test-ca
+          configMap: {name: dev-test-ca}

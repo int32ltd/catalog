@@ -35,6 +35,7 @@ The reasoning behind each choice is in [docs/decisions.md](docs/decisions.md).
 | [`catalog-server`](crates/catalog-server) | the server binary |
 | [`catalog-client`](crates/catalog-client) | Rust client for feeders, CLI and WebAssembly front ends |
 | [`catalog-feeder`](crates/catalog-feeder) | feeder SDK: ingestion runs, batching, retries |
+| [`catalog-test-db`](crates/catalog-test-db) | test support only: a seeded template database, copied per test |
 
 Intended dependencies, added as code lands:
 
@@ -69,6 +70,13 @@ the tests are skipped):
   the migration test applies the schema to it.
 - `CATALOG_TEST_ADMIN_URL`: a role that may create databases. Other tests use
   it to build one migrated and seeded template, then copy it per test.
+
+## Run
+
+The server reads its configuration from environment variables and serves
+gRPC and gRPC-Web on one port. [`deploy/`](deploy/README.md) lists every
+variable, the image (distroless Debian) and how to run it on the local kind
+environment.
 
 ## License
 

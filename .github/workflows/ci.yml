@@ -70,3 +70,18 @@ jobs:
         run: |
           psql -X -q -v ON_ERROR_STOP=1 -f tests/sql/seed.sql
           psql -X -v ON_ERROR_STOP=1 -v api_role=catalog_api -f tests/sql/invariants.sql
+
+  image:
+    name: Image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # Builds the release image (Debian build stage, distroless runtime) so a
+      # Dockerfile or dependency change that breaks it shows up in the PR.
+      - name: Build
+        run: docker build -t catalog-server:ci .
+      - name: Starts and reports its configuration error
+        run: |
+          out=$(docker run --rm catalog-server:ci 2>&1 || true)
+          echo "$out"
+          echo "$out" | grep -q "is required"

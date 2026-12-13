@@ -1,0 +1,8 @@
+# The catalog server on the local environment. `localenv apps deploy` pins
+# the `catalog` image to the digest `localenv apps image` pushed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: catalog
+resources:
+  - deployment.yaml
+  - service.yaml

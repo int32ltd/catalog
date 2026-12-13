@@ -1,0 +1,10 @@
+# Only what the build needs.
+target/
+.git/
+.github/
+deploy/
+docs/
+*.md
+!crates/**/*.md
+!proto/**/*.md
+!migrations/**/*.md
