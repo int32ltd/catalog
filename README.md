@@ -61,10 +61,14 @@ cargo test
 
 The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 
-Database tests run when `CATALOG_TEST_DATABASE_URL` points at an empty
-database owned by a non-superuser with the four `<owner>_<role>` roles (see
-[`tests/sql/`](tests/sql/README.md)); CI provides one. Without it they are
-skipped.
+Database tests run when two URLs are set (CI provides both; without them
+the tests are skipped):
+
+- `CATALOG_TEST_DATABASE_URL`: an empty database owned by a non-superuser
+  with the four `<owner>_<role>` roles (see [`tests/sql/`](tests/sql/README.md));
+  the migration test applies the schema to it.
+- `CATALOG_TEST_ADMIN_URL`: a role that may create databases. Other tests use
+  it to build one migrated and seeded template, then copy it per test.
 
 ## License
 
