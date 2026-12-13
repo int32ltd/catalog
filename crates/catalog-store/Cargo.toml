@@ -12,6 +12,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+catalog-core.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 
 [dev-dependencies]

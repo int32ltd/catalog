@@ -2,10 +2,30 @@
 //!
 //! The schema itself lives in the workspace's `migrations/` folder and is
 //! embedded here, so the server can apply it at start-up or on demand.
+//!
+//! # Reading
+//!
+//! Every read on behalf of a user goes through a [`ViewerTx`], and the only
+//! way to get one is [`Store::read`], which takes a [`Viewer`]. The
+//! transaction starts by switching to the API role and setting
+//! `catalog.viewer`, both with `set local` semantics, so they end with the
+//! transaction and a pooled connection never carries one request's viewer
+//! into the next.
+//!
+//! [`Viewer`]: catalog_core::Viewer
+
+mod error;
+mod read;
+mod store;
 
 use std::sync::LazyLock;
 
 use sqlx::migrate::Migrator;
+
+pub use read::{
+    ContextResource, Freshness, Link, OwnershipPath, PathStep, Resource, ResourceContext, ViewerTx,
+};
+pub use store::{Store, StoreConfig};
 
 /// Where sqlx records applied migrations, schema-qualified.
 ///
