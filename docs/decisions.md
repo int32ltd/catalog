@@ -73,9 +73,17 @@ behalf. Feeders hold no database credentials. This also answers the data
 store's open question on binding a connector to its source: the binding is
 made at the API.
 
-Writes are a client-streamed `Ingest` call within a run (`StartRun`,
-`Ingest`, `FinishRun`), committed every N rows per transaction.
-`catalog-feeder` wraps the run lifecycle, batching and retries.
+Writes are unary `Ingest` calls of up to 1000 observations, each one
+transaction, within a run (`StartRun`, `Ingest`, …, `FinishRun`, or
+`AbortRun`). A client stream was the first plan; unary batches won because
+a retry or an error then covers exactly one batch, and resending a batch is
+safe since every write is an upsert. `catalog-feeder` wraps the run
+lifecycle, batching and retries.
+
+A run belongs to the source that started it. The database checks this
+(`catalog.claim_run`, migration 0008) before a batch is written to a run or
+a run is finished: otherwise one feeder could inflate another source's run
+count and defeat its guard against mass deletion.
 
 ## Internal consumers read the database directly
 

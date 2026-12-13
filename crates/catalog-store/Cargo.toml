@@ -19,4 +19,5 @@ sqlx.workspace = true
 
 [dev-dependencies]
 catalog-test-db.workspace = true
+serde_json.workspace = true
 tokio.workspace = true

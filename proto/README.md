@@ -9,6 +9,7 @@ their clients from the same files.
 |---|---|
 | [`catalog/v1/resource.proto`](./catalog/v1/resource.proto) | `Resource`, `Freshness`, `Link`: the shapes of the `api.resource` and `api.link` views |
 | [`catalog/v1/catalog_service.proto`](./catalog/v1/catalog_service.proto) | `CatalogService`: `GetResource`, `SearchResources`, `WhoOwns`, `GetContext`, and the error codes |
+| [`catalog/v1/ingest_service.proto`](./catalog/v1/ingest_service.proto) | `IngestService`, for feeders: runs (`StartRun`, `FinishRun`, `AbortRun`), `Ingest` batches and `Retract` |
 
 Rules for changing them:
 

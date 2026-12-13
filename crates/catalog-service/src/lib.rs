@@ -1,6 +1,8 @@
 //! The gRPC services: authenticate, resolve the viewer, call the store, translate to and from protobuf.
 //!
-//! [`CatalogApi`] implements `catalog.v1.CatalogService`. Each call:
+//! [`CatalogApi`] implements `catalog.v1.CatalogService` (reads, for people)
+//! and [`IngestApi`] `catalog.v1.IngestService` (writes, for feeders, as their
+//! source). Each read call:
 //!
 //! 1. authenticates the request's headers with the configured
 //!    [`Authenticator`](catalog_auth::Authenticator);
@@ -14,8 +16,10 @@
 //! crate's.
 
 mod convert;
+mod ingest;
 mod read;
 mod status;
 
+pub use ingest::{IngestApi, MAX_BATCH};
 pub use read::CatalogApi;
 pub use status::to_status;

@@ -9,6 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let files = [
         "catalog/v1/resource.proto",
         "catalog/v1/catalog_service.proto",
+        "catalog/v1/ingest_service.proto",
     ];
     for f in &files {
         println!("cargo:rerun-if-changed={root}/{f}");
