@@ -10,3 +10,21 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+async-trait.workspace = true
+catalog-core.workspace = true
+http.workspace = true
+jsonwebtoken.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Generates throwaway signing keys at test time; no keys are committed.
+aws-lc-rs = "1.20.0"
+base64 = "0.22.1"
+serde_json.workspace = true
+tokio.workspace = true
