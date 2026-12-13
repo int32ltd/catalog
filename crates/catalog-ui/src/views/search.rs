@@ -52,6 +52,11 @@ pub fn show(main: &Element, org: String, q: String, kind: String) {
             .child(form)
             .child(results.clone()),
     );
+    // The API searches by text only: with none, show where to start.
+    if q.trim().is_empty() {
+        dom::replace(&results, start(&org));
+        return;
+    }
     let generation = app::generation();
     dom::replace(&results, loading());
     wasm_bindgen_futures::spawn_local(async move {
@@ -79,6 +84,36 @@ pub fn show(main: &Element, org: String, q: String, kind: String) {
             Err(e) => dom::replace(&results, problem(&app::failed(&e))),
         }
     });
+}
+
+fn start(org: &str) -> El {
+    let me = app::session();
+    let example = |q: &str| {
+        link(
+            &Route::Search {
+                org: org.to_owned(),
+                q: q.to_owned(),
+                kind: String::new(),
+            },
+            q,
+        )
+    };
+    el("div")
+        .class("start")
+        .child(
+            el("p")
+                .text("Type a word from a name or an identifier, such as ")
+                .child(example("checkout"))
+                .text(" or ")
+                .child(example("payments"))
+                .text(". Search matches whole words; quotes match a phrase, and a leading - excludes a word."),
+        )
+        .child(
+            el("p")
+                .text("Or start from yourself: ")
+                .child(ref_link(org, &me.user))
+                .text(", with your groups and what they own."),
+        )
 }
 
 fn card(org: &str, r: &Resource) -> El {

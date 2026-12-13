@@ -74,7 +74,7 @@ else
 fi
 if ! out=$(api POST /admin/v1/members \
     "{\"userId\":\"$user_id\",\"roles\":[\"IAM_OWNER_VIEWER\"]}" 2>&1); then
-    grep -qi 'already exists' <<<"$out" || { echo "granting IAM_OWNER_VIEWER failed: $out" >&2; exit 1; }
+    grep -qiE 'already ?exists' <<<"$out" || { echo "granting IAM_OWNER_VIEWER failed: $out" >&2; exit 1; }
 fi
 
 echo "3/5 feeder client secret → OpenBao secret/catalog/feeders/zitadel"
