@@ -20,6 +20,10 @@ pub enum Error {
     /// as a token whose subject is not a known user.
     #[error("permission denied: {0}")]
     PermissionDenied(String),
+    /// The request is valid but the state it needs is gone, such as writing
+    /// to a run that already finished. Retrying won't help.
+    #[error("failed precondition: {0}")]
+    FailedPrecondition(String),
     /// The write lost a race (version mismatch, concurrent change); retrying
     /// after re-reading may succeed.
     #[error("conflict: {0}")]

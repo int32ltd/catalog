@@ -12,11 +12,17 @@
 //! transaction and a pooled connection never carries one request's viewer
 //! into the next.
 //!
+//! # Writing
+//!
+//! Feeders write through a [`SourceTx`], from [`Store::write_as`]: the
+//! ingest role, one source, and runs checked to belong to that source.
+//!
 //! [`Viewer`]: catalog_core::Viewer
 
 mod error;
 mod read;
 mod store;
+mod write;
 
 use std::sync::LazyLock;
 
@@ -26,6 +32,7 @@ pub use read::{
     ContextResource, Freshness, Link, OwnershipPath, PathStep, Resource, ResourceContext, ViewerTx,
 };
 pub use store::{Store, StoreConfig};
+pub use write::{Observation, RunId, RunMode, RunStatus, SourceTx};
 
 /// Where sqlx records applied migrations, schema-qualified.
 ///

@@ -26,3 +26,30 @@ pub(crate) fn db(e: sqlx::Error) -> Error {
         _ => Error::Internal(e.to_string()),
     }
 }
+
+/// Maps errors from the write path. The write functions raise errors whose
+/// messages are written for the feeder ("source github may not write kind
+/// user", "unknown kind x", link validation), so those messages are returned.
+/// Anything else goes through [`db`].
+pub(crate) fn write(e: sqlx::Error) -> Error {
+    if let sqlx::Error::Database(d) = &e {
+        let msg = d.message().to_owned();
+        match d.code().as_deref() {
+            // insufficient_privilege: a kind the source may not write.
+            Some("42501") => return Error::PermissionDenied(msg),
+            // no_data_found: claim_run, for a missing run or another source's.
+            Some("P0002") => return Error::NotFound(msg),
+            // object_not_in_prerequisite_state: the run is no longer running.
+            Some("55000") => return Error::FailedPrecondition(msg),
+            // raise_exception (unknown kind or source, a run finish_run can't
+            // finish), check_violation (link rules), invalid input.
+            Some("P0001" | "23514" | "23502" | "22P02" | "22023") => {
+                return Error::InvalidArgument(msg);
+            }
+            // Lost a race with another writer: the same call may succeed.
+            Some("40001" | "40P01") => return Error::Unavailable(msg),
+            _ => {}
+        }
+    }
+    db(e)
+}

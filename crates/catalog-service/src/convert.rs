@@ -35,6 +35,37 @@ pub(crate) fn structure(map: serde_json::Map<String, serde_json::Value>) -> pros
     }
 }
 
+/// A protobuf `Value` as JSON. Whole numbers become JSON integers, so
+/// `replicas: 3` is stored as `3`, not `3.0`. `None` for NaN or infinity,
+/// which JSON can't hold.
+pub(crate) fn json(v: prost_types::Value) -> Option<serde_json::Value> {
+    use serde_json::Value as J;
+    Some(match v.kind? {
+        Kind::NullValue(_) => J::Null,
+        Kind::BoolValue(b) => J::Bool(b),
+        Kind::NumberValue(n) => {
+            if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+                J::from(n as i64)
+            } else {
+                J::from(serde_json::Number::from_f64(n)?)
+            }
+        }
+        Kind::StringValue(s) => J::String(s),
+        Kind::ListValue(l) => J::Array(l.values.into_iter().map(json).collect::<Option<_>>()?),
+        Kind::StructValue(s) => J::Object(json_map(s)?),
+    })
+}
+
+/// A protobuf `Struct` as a JSON object; `None` if a number isn't finite.
+pub(crate) fn json_map(
+    s: prost_types::Struct,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    s.fields
+        .into_iter()
+        .map(|(k, v)| Some((k, json(v)?)))
+        .collect()
+}
+
 pub(crate) fn resource(r: store::Resource) -> pb::Resource {
     pb::Resource {
         kind: r.reference.kind().to_owned(),
@@ -116,6 +147,24 @@ mod tests {
             panic!()
         };
         assert_eq!(n.fields["k"].kind, Some(Kind::NumberValue(1.5)));
+    }
+
+    #[test]
+    fn struct_round_trips_through_json() {
+        let original = json!({"tier": "critical", "replicas": 3, "ratio": 0.25, "multiAZ": true,
+                              "tags": ["a", null], "nested": {"k": -7}});
+        let s = structure(original.as_object().unwrap().clone());
+        assert_eq!(serde_json::Value::Object(json_map(s).unwrap()), original);
+        let nan = prost_types::Struct {
+            fields: [(
+                "x".to_owned(),
+                prost_types::Value {
+                    kind: Some(Kind::NumberValue(f64::NAN)),
+                },
+            )]
+            .into(),
+        };
+        assert_eq!(json_map(nan), None);
     }
 
     #[test]

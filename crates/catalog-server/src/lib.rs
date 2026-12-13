@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use catalog_auth::{Authenticator, JwtAuthenticator, JwtConfig, TrustedHeaders};
 use catalog_proto::v1::catalog_service_server::CatalogServiceServer;
-use catalog_service::CatalogApi;
+use catalog_proto::v1::ingest_service_server::IngestServiceServer;
+use catalog_service::{CatalogApi, IngestApi};
 use catalog_store::{Store, StoreConfig};
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::net::TcpListener;
@@ -94,6 +95,10 @@ pub async fn serve(
         .add_service(reflection)
         .add_service(CatalogServiceServer::new(CatalogApi::new(
             store.clone(),
+            auth.clone(),
+        )))
+        .add_service(IngestServiceServer::new(IngestApi::new(
+            store.clone(),
             auth,
         )))
         .serve_with_incoming_shutdown(TcpIncoming::from(listener), shutdown)
@@ -120,10 +125,14 @@ async fn watch_database(store: Store, health: HealthReporter) {
                 health
                     .set_serving::<CatalogServiceServer<CatalogApi>>()
                     .await;
+                health.set_serving::<IngestServiceServer<IngestApi>>().await;
                 tracing::info!("database reachable: serving");
             } else {
                 health
                     .set_not_serving::<CatalogServiceServer<CatalogApi>>()
+                    .await;
+                health
+                    .set_not_serving::<IngestServiceServer<IngestApi>>()
                     .await;
                 tracing::warn!("database unreachable: not serving");
             }

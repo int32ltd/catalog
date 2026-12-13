@@ -1,0 +1,135 @@
+// The ingestion API, for feeders. A feeder authenticates with a
+// client-credentials token that the server maps to one catalog source; every
+// write is made as that source, and only for the kinds it may write.
+//
+// A full sync is a run:
+//
+//   StartRun(FULL) → Ingest(batch) … → FinishRun
+//
+// FinishRun marks the source's resources the run didn't see as stale, unless
+// the run saw far fewer than the last completed full run, in which case it is
+// HELD for a person to review and nothing is marked. A feeder that gives up
+// calls AbortRun. Event-driven feeders send Ingest and Retract without a run.
+//
+// Each Ingest call is one transaction: all of its observations are written,
+// or none are. Writes are upserts, so resending a batch after an error or a
+// timeout is safe.
+//
+// Errors:
+//   INVALID_ARGUMENT     a malformed observation or an unknown kind; the
+//                        message names the observation's index
+//   PERMISSION_DENIED    not a feeder, or a kind this source may not write
+//   NOT_FOUND            no such run, or another source's run
+//   FAILED_PRECONDITION  the run is no longer running
+//   UNAVAILABLE          the database is unreachable; retry the same call
+syntax = "proto3";
+
+package catalog.v1;
+
+import "google/protobuf/struct.proto";
+
+service IngestService {
+  // Starts a run for the caller's source.
+  rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  // Writes a batch of observations, in a run or not.
+  rpc Ingest(IngestRequest) returns (IngestResponse);
+  // The source no longer sees a resource. When no source has it any more, it
+  // is tombstoned.
+  rpc Retract(RetractRequest) returns (RetractResponse);
+  // Completes a run: mark-and-sweep, or HELD on a suspicious drop.
+  rpc FinishRun(FinishRunRequest) returns (FinishRunResponse);
+  // Gives up on a run without marking anything stale.
+  rpc AbortRun(AbortRunRequest) returns (AbortRunResponse);
+}
+
+enum RunMode {
+  RUN_MODE_UNSPECIFIED = 0;
+  // The run reports everything the source has; what it doesn't report is
+  // marked stale when the run finishes.
+  RUN_MODE_FULL = 1;
+  // The run reports changes only; nothing is marked stale.
+  RUN_MODE_DELTA = 2;
+}
+
+enum RunStatus {
+  RUN_STATUS_UNSPECIFIED = 0;
+  RUN_STATUS_RUNNING = 1;
+  RUN_STATUS_COMPLETED = 2;
+  // Saw too few resources compared with the last completed full run; held
+  // for review, nothing marked stale.
+  RUN_STATUS_HELD = 3;
+  RUN_STATUS_FAILED = 4;
+}
+
+message StartRunRequest {
+  // Unspecified means FULL.
+  RunMode mode = 1;
+}
+
+message StartRunResponse {
+  int64 run_id = 1;
+}
+
+// What a source currently says about one resource.
+message Observation {
+  // The kind, for example "component". The source must be allowed to write it.
+  string kind = 1;
+  // Unique within the kind, for example "checkout-service".
+  string identifier = 2;
+  // Display title; empty keeps the current one (or uses the identifier for a
+  // new resource).
+  string title = 3;
+  // A patch of this source's properties: keys given replace this source's
+  // values, a null value removes the key, keys not given are left alone.
+  google.protobuf.Struct properties = 4;
+  // Per link name, this source's targets become exactly these refs; an empty
+  // list removes them. Link names not given are left alone.
+  map<string, Targets> links = 5;
+  // The resource's id in the source system, for example a directory object
+  // id. For users it is what token subjects are matched against.
+  string external_id = 6;
+}
+
+message Targets {
+  repeated string refs = 1;
+}
+
+message IngestRequest {
+  // The run these observations belong to; 0 for writes outside a run.
+  int64 run_id = 1;
+  // 1 to 1000 observations, written in order in one transaction.
+  repeated Observation observations = 2;
+}
+
+message IngestResponse {
+  // Observations written: all of them, since a batch is all or nothing.
+  int32 written = 1;
+}
+
+message RetractRequest {
+  string ref = 1;
+  // Why, for the change log.
+  string reason = 2;
+}
+
+message RetractResponse {
+  // False when the resource didn't exist or was already gone.
+  bool retracted = 1;
+}
+
+message FinishRunRequest {
+  int64 run_id = 1;
+}
+
+message FinishRunResponse {
+  // COMPLETED or HELD.
+  RunStatus status = 1;
+}
+
+message AbortRunRequest {
+  int64 run_id = 1;
+  // Why, recorded on the run.
+  string reason = 2;
+}
+
+message AbortRunResponse {}
