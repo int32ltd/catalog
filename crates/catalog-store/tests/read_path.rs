@@ -1,8 +1,6 @@
 //! The read path against the seeded database: viewer scoping, visibility,
 //! redaction, and that a pooled connection never keeps a viewer.
 
-mod common;
-
 use std::time::Duration;
 
 use catalog_core::{Error, Kind, Ref, SourceId, Viewer};
@@ -47,7 +45,7 @@ async fn assert_connection_is_clean(pool: &PgPool) {
 
 #[tokio::test]
 async fn viewer_does_not_outlive_its_transaction() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     // One connection, so every step below reuses the same one.
@@ -77,7 +75,7 @@ async fn viewer_does_not_outlive_its_transaction() {
 
 #[tokio::test]
 async fn redacts_sensitive_properties_and_hides_owner_only_kinds() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(2).await;
@@ -118,7 +116,7 @@ async fn redacts_sensitive_properties_and_hides_owner_only_kinds() {
 
 #[tokio::test]
 async fn unknown_viewers_see_nothing() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(1).await;
@@ -133,7 +131,7 @@ async fn unknown_viewers_see_nothing() {
 
 #[tokio::test]
 async fn token_subjects_map_to_users() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(1).await;
@@ -160,7 +158,7 @@ async fn token_subjects_map_to_users() {
 
 #[tokio::test]
 async fn search_filters_by_visibility_and_kind() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(1).await;
@@ -186,7 +184,7 @@ async fn search_filters_by_visibility_and_kind() {
 
 #[tokio::test]
 async fn ownership_paths_run_from_the_resource_to_the_owner() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(1).await;
@@ -209,7 +207,7 @@ async fn ownership_paths_run_from_the_resource_to_the_owner() {
 
 #[tokio::test]
 async fn context_is_nearest_first_and_closed_over_links() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(1).await;
@@ -262,7 +260,7 @@ async fn context_is_nearest_first_and_closed_over_links() {
 
 #[tokio::test]
 async fn statements_are_cut_off_at_the_timeout() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(1).await;
@@ -294,7 +292,7 @@ async fn statements_are_cut_off_at_the_timeout() {
 
 #[tokio::test]
 async fn refuses_an_api_role_the_login_cannot_assume() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(1).await;

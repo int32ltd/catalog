@@ -6,8 +6,6 @@
 //! commits, both must succeed and the projections must match the final
 //! graph.
 
-mod common;
-
 use std::time::Duration;
 
 use sqlx::{Connection, Executor, PgConnection};
@@ -22,7 +20,7 @@ const ADD_CAROL: &str = r#"select catalog.ingest('entra-id', 'identity_group', '
 
 #[tokio::test]
 async fn concurrent_membership_changes_both_commit() {
-    let Some(db) = common::seeded().await else {
+    let Some(db) = catalog_test_db::seeded().await else {
         return;
     };
     let pool = db.pool(3).await;

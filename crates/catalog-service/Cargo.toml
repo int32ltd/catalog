@@ -1,6 +1,6 @@
 [package]
 name = "catalog-service"
-description = "gRPC service implementations: protobuf to domain to store, and database errors to gRPC status codes."
+description = "The gRPC services: authenticate, resolve the viewer, call the store, translate to and from protobuf."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,21 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+catalog-auth.workspace = true
+catalog-core.workspace = true
+catalog-proto.workspace = true
+catalog-store.workspace = true
+chrono.workspace = true
+prost-types.workspace = true
+serde_json.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+http.workspace = true
+prost-types.workspace = true
+catalog-test-db.workspace = true
+tokio.workspace = true

@@ -9,8 +9,6 @@
 //!
 //! Without them a test is skipped, except in CI, where it fails.
 
-#![allow(dead_code)]
-
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -19,7 +17,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use sqlx::{ConnectOptions, Connection, Executor, PgConnection};
 
 const TEMPLATE: &str = "catalog_template";
-const SEED: &str = include_str!("../../../../tests/sql/seed.sql");
+const SEED: &str = include_str!("../../../tests/sql/seed.sql");
 
 /// A fresh copy of the seeded database, owned by the catalog owner role.
 pub struct TestDb {

@@ -18,4 +18,5 @@ serde_json.workspace = true
 sqlx.workspace = true
 
 [dev-dependencies]
+catalog-test-db.workspace = true
 tokio.workspace = true
