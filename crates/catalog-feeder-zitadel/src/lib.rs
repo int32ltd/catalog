@@ -16,6 +16,8 @@
 //! what is now true (events say *what* to re-read, never what the state is).
 //! A deactivated or deleted user is retracted, so their memberships go with
 //! the next poll. An hourly full scan catches anything the events missed.
+//! ZITADEL's event webhooks (Actions v2) are planned on top of the poll, not
+//! instead of it: they aren't retried (see `docs/decisions.md`).
 //!
 //! Its ZITADEL service account's credentials are read from OpenBao with
 //! Kubernetes auth (see [`credentials`]); no secret is configured through
