@@ -10,3 +10,22 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+default = ["transport"]
+# Native: connect over HTTP/2 with TLS (system roots), and fetch tokens with
+# OAuth client credentials. Without it the client works over any tonic
+# service you give it, such as tonic-web-wasm-client in the browser.
+transport = ["tonic/transport", "tonic/tls-aws-lc", "tonic/tls-native-roots", "dep:reqwest", "dep:serde", "dep:tokio"]
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+catalog-proto.workspace = true
+http-body.workspace = true
+prost-types.workspace = true
+reqwest = { workspace = true, optional = true, features = ["form"] }
+serde = { workspace = true, optional = true }
+serde_json.workspace = true
+tokio = { workspace = true, optional = true }
+tonic.workspace = true
