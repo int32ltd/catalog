@@ -47,6 +47,11 @@
 //! - **Ordering.** Observations and retractions are timestamped when created;
 //!   the catalog ignores ones older than what it has, so a late webhook can't
 //!   overwrite a newer scan, and a scan can't undo a webhook it raced with.
+//! - **One process, every mode.** [`Runtime`] runs a scheduled full scan
+//!   ([`Scanner`]), incremental pulls ([`Poller`]) and a webhook receiver
+//!   ([`WebhookHandler`], signatures checked by a [`Verifier`] such as
+//!   [`HmacSha256::github`]) side by side. A poller whose cursor expired
+//!   triggers a full scan.
 //! - **Retries.** Batches are upserts, so sending one twice is harmless:
 //!   transient failures (`UNAVAILABLE`, `DEADLINE_EXCEEDED`,
 //!   `RESOURCE_EXHAUSTED`, `ABORTED`) are retried with exponential backoff.
@@ -62,11 +67,15 @@
 mod observation;
 mod retry;
 mod run;
+mod runtime;
+pub mod webhook;
 
 pub use catalog_client::{Client, ClientCredentials, NoToken, StaticToken, TokenSource};
 pub use observation::{Observation, Retraction};
 pub use retry::RetryPolicy;
 pub use run::{Applied, ChangeSet, Feeder, FeederConfig, Run, RunSummary};
+pub use runtime::{Poll, Poller, Runtime, Scanner};
+pub use webhook::{Delivery, HmacSha256, Verifier, WebhookHandler};
 
 /// Where a finished run ended up.
 pub use catalog_client::pb::RunStatus;
