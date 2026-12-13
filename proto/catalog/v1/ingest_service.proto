@@ -9,11 +9,26 @@
 // FinishRun marks the source's resources the run didn't see as stale, unless
 // the run saw far fewer than the last completed full run, in which case it is
 // HELD for a person to review and nothing is marked. A feeder that gives up
-// calls AbortRun. Event-driven feeders send Ingest and Retract without a run.
+// calls AbortRun. At most one full run per source is running at a time, so
+// feeder replicas can all try to start the scheduled scan: one succeeds, the
+// others get ALREADY_EXISTS. A run with no batch for the source's idle
+// timeout (default 1 hour) is failed as abandoned.
 //
-// Each Ingest call is one transaction: all of its observations are written,
-// or none are. Writes are upserts, so resending a batch after an error or a
-// timeout is safe.
+// Event-driven feeders (webhooks, delta queries, watches) send Ingest without
+// a run. A batch can carry retractions and cursor updates as well as
+// observations: delta tokens and stream positions are stored by the catalog
+// (GetCursors) and committed with the batch they cover, so a feeder keeps no
+// state and resumes where its last committed batch left off.
+//
+// Ordering: every observation and retraction carries observed_at, the time
+// the feeder read that state (or the source's own modification time). Per
+// resource, anything older than what the source last said is ignored, so
+// late, repeated or reordered events can't overwrite newer state. Unset means
+// the time the batch's transaction started.
+//
+// Each Ingest call is one transaction: all of it is applied, or none of it.
+// Writes are upserts, so resending a batch after an error or a timeout is
+// safe.
 //
 // Errors:
 //   INVALID_ARGUMENT     a malformed observation or an unknown kind; the
@@ -21,12 +36,15 @@
 //   PERMISSION_DENIED    not a feeder, or a kind this source may not write
 //   NOT_FOUND            no such run, or another source's run
 //   FAILED_PRECONDITION  the run is no longer running
+//   ALREADY_EXISTS       StartRun(FULL) while a full run of the source is
+//                        running
 //   UNAVAILABLE          the database is unreachable; retry the same call
 syntax = "proto3";
 
 package catalog.v1;
 
 import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
 
 service IngestService {
   // Starts a run for the caller's source.
@@ -40,6 +58,8 @@ service IngestService {
   rpc FinishRun(FinishRunRequest) returns (FinishRunResponse);
   // Gives up on a run without marking anything stale.
   rpc AbortRun(AbortRunRequest) returns (AbortRunResponse);
+  // The caller's source's stored cursors.
+  rpc GetCursors(GetCursorsRequest) returns (GetCursorsResponse);
 }
 
 enum RunMode {
@@ -88,6 +108,33 @@ message Observation {
   // The resource's id in the source system, for example a directory object
   // id. For users it is what token subjects are matched against.
   string external_id = 6;
+  // When the feeder read this state. Older than the source's last word on
+  // the resource: ignored (but still counted as seen by the run).
+  google.protobuf.Timestamp observed_at = 7;
+}
+
+// The source no longer has a resource.
+message Retraction {
+  // The resource's ref, kind:identifier.
+  string ref = 1;
+  // Why, for the change log.
+  string reason = 2;
+  // When the feeder confirmed the resource was gone. Older than the source's
+  // last observation of it: ignored.
+  google.protobuf.Timestamp observed_at = 3;
+}
+
+// A position in one of the source's change streams: a delta token, a
+// resourceVersion, an event sequence number.
+message Cursor {
+  // Names the stream, for example "users" or "deployments/prod-eu";
+  // lowercase letters, digits and . _ / -.
+  string stream = 1;
+  // The position. In an IngestRequest, empty clears the cursor (the source
+  // no longer accepts it).
+  string value = 2;
+  // When it was last set. Output only.
+  google.protobuf.Timestamp updated_at = 3;
 }
 
 message Targets {
@@ -97,19 +144,29 @@ message Targets {
 message IngestRequest {
   // The run these observations belong to; 0 for writes outside a run.
   int64 run_id = 1;
-  // 1 to 1000 observations, written in order in one transaction.
+  // Observations, applied in order. With retractions, at most 1000 in all.
   repeated Observation observations = 2;
+  // Retractions, applied after the observations.
+  repeated Retraction retractions = 3;
+  // Cursors to store, committed with the rest of the batch. A batch may be
+  // only cursors, for a delta query that found no changes.
+  repeated Cursor cursors = 4;
 }
 
 message IngestResponse {
-  // Observations written: all of them, since a batch is all or nothing.
+  // Observations accepted: all of them, since a batch is all or nothing.
+  // Includes observations ignored as older than what the catalog has.
   int32 written = 1;
+  // Retractions that removed something.
+  int32 retracted = 2;
 }
 
 message RetractRequest {
   string ref = 1;
   // Why, for the change log.
   string reason = 2;
+  // As Retraction.observed_at.
+  google.protobuf.Timestamp observed_at = 3;
 }
 
 message RetractResponse {
@@ -124,6 +181,12 @@ message FinishRunRequest {
 message FinishRunResponse {
   // COMPLETED or HELD.
   RunStatus status = 1;
+  // Distinct resources the run reported.
+  int32 resources_seen = 2;
+  // Observations in the run that changed something. On a full scan of a
+  // source that also sends events, near zero means the events delivered
+  // everything.
+  int32 resources_changed = 3;
 }
 
 message AbortRunRequest {
@@ -133,3 +196,9 @@ message AbortRunRequest {
 }
 
 message AbortRunResponse {}
+
+message GetCursorsRequest {}
+
+message GetCursorsResponse {
+  repeated Cursor cursors = 1;
+}

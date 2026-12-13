@@ -6,7 +6,11 @@
 use std::time::Duration;
 
 use catalog_client::{Client, NoToken};
-use catalog_feeder::{Feeder, FeederConfig, Observation, RetryPolicy, RunStatus};
+use std::time::SystemTime;
+
+use catalog_feeder::{
+    ChangeSet, Feeder, FeederConfig, Observation, Retraction, RetryPolicy, RunStatus,
+};
 use catalog_server::config::Config;
 use tokio::sync::oneshot;
 use tonic::Code;
@@ -172,14 +176,69 @@ async fn webhooks_write_and_retract_outside_a_run() {
     assert_eq!(written, 3);
     assert!(
         feeder
-            .retract("repository:github/acme/repo-0", "deleted")
+            .retract(Retraction::new("repository:github/acme/repo-0").reason("deleted"))
             .await
             .unwrap()
     );
     assert!(
         !feeder
-            .retract("repository:github/acme/repo-0", "deleted")
+            .retract(Retraction::new("repository:github/acme/repo-0").reason("deleted"))
             .await
             .unwrap()
     );
+}
+
+#[tokio::test]
+async fn events_resume_from_the_stored_cursor_and_late_ones_lose() {
+    let Some(server) = server().await else { return };
+    let feeder = Feeder::new(client(&server, "github-feeder").await).with_config(config(2));
+    let carol = client(&server, "carol-subject").await;
+    assert!(feeder.cursors().await.unwrap().is_empty());
+
+    // Three changes in two batches; the cursor goes with the last.
+    let read_at = SystemTime::now();
+    let applied = feeder
+        .apply(
+            ChangeSet::new()
+                .observe(Observation::new("component", "cart-service").property("language", "rust"))
+                .observe(Observation::new("component", "from-a-webhook"))
+                .retract(Retraction::new("repository:github/acme/checkout-service"))
+                .cursor("events", "delivery-42"),
+        )
+        .await
+        .unwrap();
+    assert_eq!((applied.written, applied.retracted), (2, 1));
+    assert_eq!(feeder.cursors().await.unwrap()["events"], "delivery-42");
+
+    // A redelivered, older event for cart-service arrives late: ignored.
+    feeder
+        .write([Observation::new("component", "cart-service")
+            .property("language", "cobol")
+            .observed_at(read_at - Duration::from_secs(60))])
+        .await
+        .unwrap();
+    let cart = carol.get_resource("component:cart-service").await.unwrap();
+    let props = catalog_client::json::from_struct(cart.properties.unwrap());
+    assert_eq!(props["language"], "rust");
+}
+
+#[tokio::test]
+async fn replicas_share_one_full_run_and_learn_what_changed() {
+    let Some(server) = server().await else { return };
+    let a = Feeder::new(client(&server, "github-feeder").await);
+    let b = Feeder::new(client(&server, "github-feeder").await);
+    let mut run = a.full_run().await.unwrap();
+    let err = b.full_run().await.unwrap_err();
+    assert!(err.is_already_running(), "{err}");
+
+    run.observe(Observation::new("component", "checkout-service").title("Checkout Service"))
+        .await
+        .unwrap();
+    run.observe(Observation::new("component", "missed-by-webhooks"))
+        .await
+        .unwrap();
+    let summary = run.finish().await.unwrap();
+    assert_eq!((summary.resources_seen, summary.resources_changed), (2, 1));
+    // The next scan can start.
+    b.full_run().await.unwrap().abort("test").await.unwrap();
 }

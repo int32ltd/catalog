@@ -32,7 +32,7 @@ pub use read::{
     ContextResource, Freshness, Link, OwnershipPath, PathStep, Resource, ResourceContext, ViewerTx,
 };
 pub use store::{Store, StoreConfig};
-pub use write::{Observation, RunId, RunMode, RunStatus, SourceTx};
+pub use write::{Cursor, Observation, Retraction, RunId, RunMode, RunStatus, RunSummary, SourceTx};
 
 /// Where sqlx records applied migrations, schema-qualified.
 ///

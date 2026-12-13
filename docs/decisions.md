@@ -85,6 +85,21 @@ A run belongs to the source that started it. The database checks this
 a run is finished: otherwise one feeder could inflate another source's run
 count and defeat its guard against mass deletion.
 
+Feeders that both listen (webhooks, delta queries, watches) and scan
+(migration 0009, "Feeder modes" in the platform's service catalog design):
+
+- Every observation and retraction carries `observed_at`, and the database
+  ignores ones older than the source's last word on the resource. The SDK
+  stamps them when they are created, which is just after the feeder read
+  the state.
+- A batch can carry retractions and cursor updates, all in one
+  transaction, so a stored cursor is never ahead of the writes it covers.
+- At most one full run per source is running (a partial unique index, and
+  `ALREADY_EXISTS` from `StartRun`). Replicas don't need leader election.
+- `claim_run` now locks the run `FOR NO KEY UPDATE` instead of `FOR
+  SHARE`. Two batches for the same run could otherwise deadlock when both
+  upgrade their lock to update the run's counters.
+
 ## Internal consumers read the database directly
 
 `openfga-sync`, scorecards and the Kafka relay read `catalog.change_log`

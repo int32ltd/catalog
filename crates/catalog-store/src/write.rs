@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use catalog_core::{Error, Kind, Ref, SourceId};
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sqlx::types::Json;
 use sqlx::{Postgres, Transaction};
@@ -70,6 +71,8 @@ pub struct Observation {
     pub links: BTreeMap<String, Vec<Ref>>,
     /// The resource's id in the source system.
     pub external_id: Option<String>,
+    /// When the source's state was read. `None`: the transaction's start.
+    pub observed_at: Option<DateTime<Utc>>,
 }
 
 impl Observation {
@@ -82,8 +85,42 @@ impl Observation {
             properties: Map::new(),
             links: BTreeMap::new(),
             external_id: None,
+            observed_at: None,
         }
     }
+}
+
+/// The source no longer has a resource.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retraction {
+    /// The resource.
+    pub reference: Ref,
+    /// Why, for the change log.
+    pub reason: Option<String>,
+    /// When the source confirmed it was gone. `None`: the transaction's start.
+    pub observed_at: Option<DateTime<Utc>>,
+}
+
+/// A stored position in one of a source's change streams.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursor {
+    /// The stream's name.
+    pub stream: String,
+    /// The position.
+    pub value: String,
+    /// When it was last set.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A finished run's outcome and counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunSummary {
+    /// `Completed` or `Held`.
+    pub status: RunStatus,
+    /// Distinct resources the run reported.
+    pub resources_seen: i32,
+    /// Observations in the run that changed something.
+    pub resources_changed: i32,
 }
 
 /// One run id, as the database numbers them.
@@ -159,7 +196,9 @@ impl SourceTx {
             self.claim_run(run).await?;
         }
         for (i, o) in observations.iter().enumerate() {
-            self.ingest_one(run, o).await.map_err(|e| at(i, e))?;
+            self.ingest_one(run, o)
+                .await
+                .map_err(|e| at_kind("observation", i, e))?;
         }
         Ok(observations.len())
     }
@@ -178,7 +217,8 @@ impl SourceTx {
             .collect();
         sqlx::query(
             "select catalog.ingest(p_source => $1, p_kind => $2, p_identifier => $3, p_title => $4,
-                                   p_properties => $5, p_links => $6, p_external_id => $7, p_run_id => $8)",
+                                   p_properties => $5, p_links => $6, p_external_id => $7, p_run_id => $8,
+                                   p_observed_at => $9)",
         )
         .bind(self.source.as_str())
         .bind(o.kind.as_str())
@@ -188,33 +228,93 @@ impl SourceTx {
         .bind(Json(&links))
         .bind(o.external_id.as_deref().filter(|x| !x.is_empty()))
         .bind(run.map(|r| r.0))
+        .bind(o.observed_at)
         .execute(&mut *self.tx)
         .await
         .map(|_| ())
         .map_err(werr)
     }
 
-    /// The source no longer sees `reference`. `false` if it was already gone.
-    pub async fn retract(&mut self, reference: &Ref, reason: Option<&str>) -> Result<bool, Error> {
-        sqlx::query_scalar("select catalog.retract(p_source => $1, p_ref => $2, p_reason => $3)")
+    /// The source no longer has the resource. `false` if nothing was
+    /// removed: it was already gone, this source never had it, or the
+    /// retraction is older than the source's last observation of it.
+    pub async fn retract(&mut self, r: &Retraction) -> Result<bool, Error> {
+        sqlx::query_scalar(
+            "select catalog.retract(p_source => $1, p_ref => $2, p_reason => $3, p_observed_at => $4)",
+        )
+        .bind(self.source.as_str())
+        .bind(r.reference.as_str())
+        .bind(r.reason.as_deref().filter(|r| !r.is_empty()))
+        .bind(r.observed_at)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(werr)
+    }
+
+    /// Retracts in order; the count that removed something. The error names
+    /// the failing retraction's index.
+    pub async fn retract_all(&mut self, retractions: &[Retraction]) -> Result<usize, Error> {
+        let mut n = 0;
+        for (i, r) in retractions.iter().enumerate() {
+            if self
+                .retract(r)
+                .await
+                .map_err(|e| at_kind("retraction", i, e))?
+            {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Stores a cursor, or clears it with `None`. It commits with whatever
+    /// else this transaction writes.
+    pub async fn set_cursor(&mut self, stream: &str, value: Option<&str>) -> Result<(), Error> {
+        sqlx::query("select catalog.set_cursor($1, $2, $3)")
             .bind(self.source.as_str())
-            .bind(reference.as_str())
-            .bind(reason.filter(|r| !r.is_empty()))
-            .fetch_one(&mut *self.tx)
+            .bind(stream)
+            .bind(value)
+            .execute(&mut *self.tx)
             .await
+            .map(|_| ())
             .map_err(werr)
+    }
+
+    /// This source's stored cursors.
+    pub async fn cursors(&mut self) -> Result<Vec<Cursor>, Error> {
+        let rows: Vec<(String, String, DateTime<Utc>)> =
+            sqlx::query_as("select stream, value, updated_at from catalog.source_cursors($1)")
+                .bind(self.source.as_str())
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(werr)?;
+        Ok(rows
+            .into_iter()
+            .map(|(stream, value, updated_at)| Cursor {
+                stream,
+                value,
+                updated_at,
+            })
+            .collect())
     }
 
     /// Finishes `run`: completed (full runs mark what they didn't see as
     /// stale) or held.
-    pub async fn finish_run(&mut self, run: RunId) -> Result<RunStatus, Error> {
-        self.claim_run(run).await?;
-        let status: String = sqlx::query_scalar("select catalog.finish_run($1)::text")
-            .bind(run.0)
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(werr)?;
-        RunStatus::parse(&status)
+    pub async fn finish_run(&mut self, run: RunId) -> Result<RunSummary, Error> {
+        let (status, resources_seen, resources_changed): (String, i32, i32) = sqlx::query_as(
+            "select status::text, resources_seen, resources_changed
+               from catalog.finish_source_run($1, $2)",
+        )
+        .bind(run.0)
+        .bind(self.source.as_str())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(werr)?;
+        Ok(RunSummary {
+            status: RunStatus::parse(&status)?,
+            resources_seen,
+            resources_changed,
+        })
     }
 
     /// Abandons `run` without marking anything stale.
@@ -235,9 +335,10 @@ impl SourceTx {
     }
 }
 
-/// Prefixes an error's message with the observation index it came from.
-fn at(i: usize, e: Error) -> Error {
-    let p = |m: String| format!("observation {i}: {m}");
+/// Prefixes an error's message with the item it came from, such as
+/// "observation 3".
+fn at_kind(what: &str, i: usize, e: Error) -> Error {
+    let p = |m: String| format!("{what} {i}: {m}");
     match e {
         Error::InvalidArgument(m) => Error::InvalidArgument(p(m)),
         Error::PermissionDenied(m) => Error::PermissionDenied(p(m)),

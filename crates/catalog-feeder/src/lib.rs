@@ -39,23 +39,34 @@
 //!   batch when the buffer is full, waiting for it to be written before
 //!   returning, so a fast producer is slowed to the catalog's pace and memory
 //!   stays bounded.
+//! - **Events.** Changes from webhooks, delta queries and watches go through
+//!   [`Feeder::apply`] as a [`ChangeSet`]: observations, retractions, and
+//!   the stream position they bring the feeder to. The catalog stores the
+//!   position with the changes ([`Feeder::cursors`] reads it back), so a
+//!   feeder keeps no state of its own.
+//! - **Ordering.** Observations and retractions are timestamped when created;
+//!   the catalog ignores ones older than what it has, so a late webhook can't
+//!   overwrite a newer scan, and a scan can't undo a webhook it raced with.
 //! - **Retries.** Batches are upserts, so sending one twice is harmless:
 //!   transient failures (`UNAVAILABLE`, `DEADLINE_EXCEEDED`,
 //!   `RESOURCE_EXHAUSTED`, `ABORTED`) are retried with exponential backoff.
 //!   Anything else is a bug in the feeder or its data, and is returned.
 //!
-//! Drop a [`Run`] without [`finish`](Run::finish) or [`abort`](Run::abort)
-//! and it stays running in the catalog until an operator fails it; call
-//! [`Run::abort`] on errors you handle.
+//! Only one full run per source runs at a time: replicas can all try the
+//! scheduled scan, and the ones that lose get
+//! [`FeedError::is_already_running`]. Drop a [`Run`] without
+//! [`finish`](Run::finish) or [`abort`](Run::abort) and the catalog fails it
+//! once it has been idle for the source's timeout; call [`Run::abort`] on
+//! errors you handle.
 
 mod observation;
 mod retry;
 mod run;
 
 pub use catalog_client::{Client, ClientCredentials, NoToken, StaticToken, TokenSource};
-pub use observation::Observation;
+pub use observation::{Observation, Retraction};
 pub use retry::RetryPolicy;
-pub use run::{Feeder, FeederConfig, Run, RunSummary};
+pub use run::{Applied, ChangeSet, Feeder, FeederConfig, Run, RunSummary};
 
 /// Where a finished run ended up.
 pub use catalog_client::pb::RunStatus;
@@ -68,6 +79,12 @@ impl FeedError {
     /// The gRPC status.
     pub fn status(&self) -> &tonic::Status {
         &self.0
+    }
+
+    /// Whether a full run couldn't start because another (from another
+    /// replica, say) is running. Skip the scan rather than fail.
+    pub fn is_already_running(&self) -> bool {
+        self.0.code() == tonic::Code::AlreadyExists
     }
 }
 

@@ -12,6 +12,7 @@ pub fn to_status(e: Error) -> Status {
         Error::Unauthenticated(m) => Status::unauthenticated(m),
         Error::PermissionDenied(m) => Status::permission_denied(m),
         Error::FailedPrecondition(m) => Status::failed_precondition(m),
+        Error::AlreadyExists(m) => Status::already_exists(m),
         Error::Conflict(m) => Status::aborted(m),
         Error::Unavailable(m) => {
             tracing::warn!(error = %m, "unavailable");

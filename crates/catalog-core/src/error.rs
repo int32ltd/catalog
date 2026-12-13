@@ -24,6 +24,10 @@ pub enum Error {
     /// to a run that already finished. Retrying won't help.
     #[error("failed precondition: {0}")]
     FailedPrecondition(String),
+    /// What the request would create is already there, such as a second
+    /// full run of a source while one is running.
+    #[error("already exists: {0}")]
+    AlreadyExists(String),
     /// The write lost a race (version mismatch, concurrent change); retrying
     /// after re-reading may succeed.
     #[error("conflict: {0}")]

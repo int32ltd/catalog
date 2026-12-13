@@ -109,6 +109,7 @@ async fn a_feeder_runs_a_full_sync_and_people_see_the_result() {
             pb::IngestRequest {
                 run_id: run,
                 observations: vec![o],
+                ..Default::default()
             },
         ))
         .await
@@ -166,6 +167,7 @@ async fn people_cannot_ingest() {
             pb::IngestRequest {
                 run_id: 0,
                 observations: vec![component("x")],
+                ..Default::default()
             },
         ))
         .await
@@ -189,6 +191,7 @@ async fn bad_batches_name_the_observation() {
             pb::IngestRequest {
                 run_id: 0,
                 observations,
+                ..Default::default()
             },
         ))
     };
@@ -271,6 +274,7 @@ async fn an_aborted_run_takes_no_more_writes() {
             pb::IngestRequest {
                 run_id: run,
                 observations: vec![component("late")],
+                ..Default::default()
             },
         ))
         .await
@@ -294,9 +298,121 @@ async fn retract_reports_whether_anything_changed() {
             pb::RetractRequest {
                 r#ref: "repository:github/acme/checkout-service".into(),
                 reason: "archived".into(),
+                observed_at: None,
             },
         )
     };
     assert!(ingest.retract(ask()).await.unwrap().into_inner().retracted);
     assert!(!ingest.retract(ask()).await.unwrap().into_inner().retracted);
+}
+
+#[tokio::test]
+async fn a_batch_carries_retractions_and_cursors_atomically() {
+    let Some((ingest, _)) = apis().await else {
+        return;
+    };
+    let batch = |observations, retractions, cursor: &str| {
+        from(
+            "feeder",
+            pb::IngestRequest {
+                run_id: 0,
+                observations,
+                retractions,
+                cursors: vec![pb::Cursor {
+                    stream: "events".into(),
+                    value: cursor.into(),
+                    updated_at: None,
+                }],
+            },
+        )
+    };
+    let gone = |r: &str| pb::Retraction {
+        r#ref: r.into(),
+        reason: "deleted".into(),
+        observed_at: None,
+    };
+    let stored = || async {
+        ingest
+            .get_cursors(from("feeder", pb::GetCursorsRequest {}))
+            .await
+            .unwrap()
+            .into_inner()
+            .cursors
+            .into_iter()
+            .map(|c| c.value)
+            .collect::<Vec<_>>()
+    };
+
+    // One bad retraction: nothing in the batch is applied, cursor included.
+    let err = ingest
+        .ingest(batch(vec![component("kept")], vec![gone("not a ref")], "7"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    assert!(
+        err.message().starts_with("retraction 0:"),
+        "{}",
+        err.message()
+    );
+    assert!(stored().await.is_empty());
+
+    let r = ingest
+        .ingest(batch(
+            vec![component("kept")],
+            vec![gone("repository:github/acme/checkout-service")],
+            "8",
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!((r.written, r.retracted), (1, 1));
+    assert_eq!(stored().await, ["8"]);
+
+    // Cursors alone: a delta query that found nothing still moves on.
+    ingest.ingest(batch(vec![], vec![], "9")).await.unwrap();
+    assert_eq!(stored().await, ["9"]);
+    // An empty value clears it.
+    ingest.ingest(batch(vec![], vec![], "")).await.unwrap();
+    assert!(stored().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_second_full_run_is_already_exists_and_finish_reports_counts() {
+    let Some((ingest, _)) = apis().await else {
+        return;
+    };
+    let full = || {
+        from(
+            "feeder",
+            pb::StartRunRequest {
+                mode: pb::RunMode::Full.into(),
+            },
+        )
+    };
+    let run = ingest.start_run(full()).await.unwrap().into_inner().run_id;
+    assert_eq!(
+        ingest.start_run(full()).await.unwrap_err().code(),
+        Code::AlreadyExists
+    );
+    // checkout-service unchanged (github already says exactly this), and a
+    // new component: seen 2, changed 1.
+    let mut same = component("checkout-service");
+    same.title = "Checkout Service".into();
+    ingest
+        .ingest(from(
+            "feeder",
+            pb::IngestRequest {
+                run_id: run,
+                observations: vec![same, component("brand-new")],
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap();
+    let done = ingest
+        .finish_run(from("feeder", pb::FinishRunRequest { run_id: run }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!((done.resources_seen, done.resources_changed), (2, 1));
 }

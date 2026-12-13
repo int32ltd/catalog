@@ -269,6 +269,118 @@ begin
     'held run marked resources stale';
 end $$;
 
+-- ---------------------------------------------------------------------------
+\echo 'older observations and retractions are ignored (observedAt)'
+do $$
+declare
+  t0 timestamptz := now() + interval '1 minute';   -- later than anything the seed wrote
+begin
+  perform catalog.ingest('github', 'component', 'cart-service', null, '{"language": "rust"}',
+                         p_observed_at => t0 + interval '2 seconds');
+  -- A webhook delivered late: older than what github last said.
+  perform catalog.ingest('github', 'component', 'cart-service', null, '{"language": "cobol"}',
+                         p_observed_at => t0 + interval '1 second');
+  assert (select properties ->> 'language' from catalog.resource where ref = 'component:cart-service') = 'rust',
+    'an older observation overwrote a newer one';
+  assert not catalog.retract('github', 'component:cart-service', p_observed_at => t0),
+    'an older retraction was applied';
+  assert exists (select 1 from catalog.resource_source rs join catalog.resource r on r.id = rs.resource_id
+                  where r.ref = 'component:cart-service' and rs.source_id = 'github'),
+    'an older retraction removed the observation';
+
+  -- A newer retraction applies, and then blocks older observations...
+  assert catalog.retract('github', 'component:cart-service', p_observed_at => t0 + interval '3 seconds'),
+    'a newer retraction was ignored';
+  perform catalog.ingest('github', 'component', 'cart-service', null, '{"language": "go"}',
+                         p_observed_at => t0 + interval '2.5 seconds');
+  assert not exists (select 1 from catalog.resource_source rs join catalog.resource r on r.id = rs.resource_id
+                      where r.ref = 'component:cart-service' and rs.source_id = 'github'),
+    'an observation older than the retraction brought it back';
+  -- ...until a newer observation, which also clears the retraction.
+  perform catalog.ingest('github', 'component', 'cart-service', null, '{"language": "go"}',
+                         p_observed_at => t0 + interval '4 seconds');
+  assert (select properties ->> 'language' from catalog.resource where ref = 'component:cart-service') = 'go',
+    'a newer observation after a retraction was ignored';
+  assert not exists (select 1 from catalog.source_retraction sr join catalog.resource r on r.id = sr.resource_id
+                      where r.ref = 'component:cart-service' and sr.source_id = 'github'),
+    'the retraction outlived a newer observation';
+end $$;
+
+-- ---------------------------------------------------------------------------
+\echo 'an ignored observation still counts as seen by its full run'
+do $$
+declare
+  run bigint := catalog.start_run('github', 'full');
+  t0  timestamptz := now() + interval '1 minute';
+begin
+  perform catalog.ingest('github', 'component', 'checkout-service', null, '{}', p_observed_at => t0);
+  perform catalog.ingest('github', 'component', 'checkout-service', null, '{}', p_run_id => run,
+                         p_observed_at => t0 - interval '1 second');
+  perform catalog.finish_run(run);
+  assert (select stale_since from catalog.resource_source rs join catalog.resource r on r.id = rs.resource_id
+           where r.ref = 'component:checkout-service' and rs.source_id = 'github') is null,
+    'a full run marked stale what it saw but ignored as older';
+end $$;
+
+-- ---------------------------------------------------------------------------
+\echo 'one running full run per source; idle runs are failed'
+do $$
+declare
+  first  bigint := catalog.start_run('portfolio', 'full');
+  delta  bigint := catalog.start_run('portfolio', 'delta');   -- delta runs don't count
+  second bigint;
+begin
+  begin
+    perform catalog.start_run('portfolio', 'full');
+    assert false, 'a second full run started';
+  exception when sqlstate '55006' then null;
+  end;
+  -- The first run goes quiet for longer than the source allows.
+  update catalog.ingestion_run set last_activity_at = now() - interval '2 hours' where id = first;
+  second := catalog.start_run('portfolio', 'full');
+  assert (select status from catalog.ingestion_run where id = first) = 'failed', 'the idle run was not failed';
+  assert (select status from catalog.ingestion_run where id = delta) = 'running', 'an active run was failed';
+  assert second is not null;
+end $$;
+
+-- ---------------------------------------------------------------------------
+\echo 'resources_changed counts observations that changed something'
+do $$
+declare
+  run bigint := catalog.start_run('hris', 'delta');
+  r   catalog.ingestion_run;
+begin
+  perform catalog.ingest('hris', 'team', 'payments', null, '{"costCentre": "CC-999"}', p_run_id => run);  -- a change
+  perform catalog.ingest('hris', 'team', 'payments', null, '{"costCentre": "CC-999"}', p_run_id => run);  -- the same again
+  perform catalog.ingest('hris', 'team', 'search', null, '{}', p_run_id => run);                          -- nothing new
+  r := catalog.claim_run(run, 'hris');
+  assert r.resources_seen = 2 and r.resources_changed = 1,
+    format('seen %s, changed %s; expected 2 and 1', r.resources_seen, r.resources_changed);
+end $$;
+
+-- ---------------------------------------------------------------------------
+\echo 'cursors are per source and stream, and clear on null'
+do $$ begin
+  perform catalog.set_cursor('entra-id', 'users', 'delta-1');
+  perform catalog.set_cursor('entra-id', 'users', 'delta-2');
+  perform catalog.set_cursor('entra-id', 'groups', 'g-1');
+  assert (select array_agg(value order by stream) from catalog.source_cursors('entra-id')) = array['g-1', 'delta-2'],
+    'cursors not kept per stream';
+  perform catalog.set_cursor('entra-id', 'users', null);
+  assert (select count(*) from catalog.source_cursors('entra-id')) = 1, 'a null cursor was not cleared';
+  assert (select count(*) from catalog.source_cursors('github')) = 0, 'cursors leaked across sources';
+end $$;
+
+-- ---------------------------------------------------------------------------
+\echo 'cursors are for the ingest role only'
+set local role :"api_role";
+do $$ begin
+  perform catalog.source_cursors('github');
+  assert false, 'the API role read cursors';
+exception when insufficient_privilege then null;
+end $$;
+reset role;
+
 rollback;
 \echo
 \echo 'all checks passed (transaction rolled back)'
