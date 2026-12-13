@@ -222,6 +222,41 @@ One origin for the UI, sign-in and the API: no CORS, `SameSite=Strict`, and
 a Content Security Policy of `'self'` (plus `'wasm-unsafe-eval'` to run
 WebAssembly).
 
+## ZITADEL: events poll now, webhooks planned
+
+The ZITADEL feeder polls the events API every 30 seconds, plus an hourly full
+scan. ZITADEL v4 can also push: Actions v2 sends matching events to a
+webhook. That is planned, not built; checked against the v4.19.2 source:
+
+- **Setup.** A target (`POST /v2/actions/targets`, returns a signing key)
+  and an execution on an event prefix (`PUT /v2/actions/executions`,
+  condition `{"event": {"group": "user"}}`). The group is a plain string
+  prefix, so `user` also matches `user.grant.*`. Needs
+  `action.target.write` and `action.execution.write`.
+- **Request.** `POST`, JSON: `aggregateID`, `aggregateType`, `event_type`,
+  `sequence`, `created_at`, `userID` (who made the change), `event_payload`.
+- **Signature.** Header `ZITADEL-Signature: t=<unix>,v1=<hex>` (not
+  `X-ZITADEL-Signature`, as the API reference says), HMAC-SHA256 over
+  `<t>.<raw body>`. ZITADEL's own check allows 300 s of skew. One `v1` per
+  active key during rotation.
+- **Delivery is best effort.** One worker, no retries: a refused, failed or
+  timed-out call is logged and dropped; a job older than 5 minutes is
+  cancelled. An event during a feeder restart is lost.
+
+So webhooks can't replace the poll. The plan, when latency matters:
+
+1. A `ZitadelSignature` verifier next to `HmacSha256` (timestamp and
+   multi-signature aware), and a webhook handler that re-reads the changed
+   user or grant (an event is a hint).
+2. A Service for the feeder, so ZITADEL can reach it in the cluster.
+3. `setup.sh` creates the target and execution and pipes the signing key
+   into OpenBao, like the client secret.
+4. The poll stays as the safety net, every 5 minutes instead of 30 s; the
+   hourly scan stays.
+
+The receiver must ignore changes it causes itself if it ever writes back to
+ZITADEL: nothing filters them.
+
 ## Open
 
 - Whether a Rust UI (Leptos, Dioxus, Tauri) shares crates with the server.
