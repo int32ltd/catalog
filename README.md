@@ -34,7 +34,9 @@ The reasoning behind each choice is in [docs/decisions.md](docs/decisions.md).
 | [`catalog-service`](crates/catalog-service) | gRPC service implementations |
 | [`catalog-server`](crates/catalog-server) | the server binary |
 | [`catalog-client`](crates/catalog-client) | Rust client for feeders, CLI and WebAssembly front ends |
-| [`catalog-feeder`](crates/catalog-feeder) | feeder SDK: ingestion runs, batching, retries |
+| [`catalog-feeder`](crates/catalog-feeder) | feeder SDK: runs, batching, retries, and a runtime for scans, polls and webhooks |
+| [`catalog-openbao`](crates/catalog-openbao) | reads secrets from OpenBao with Kubernetes auth, into memory only |
+| [`catalog-feeder-zitadel`](crates/catalog-feeder-zitadel) | the ZITADEL feeder: users and project role grants, by events poll and hourly scan |
 | [`catalog-test-db`](crates/catalog-test-db) | test support only: a seeded template database, copied per test |
 
 Intended dependencies, added as code lands:

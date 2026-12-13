@@ -24,6 +24,8 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 bytes = "1.12.2"
 catalog-auth = { path = "crates/catalog-auth" }
 catalog-client = { path = "crates/catalog-client", default-features = false }
+catalog-feeder = { path = "crates/catalog-feeder" }
+catalog-openbao = { path = "crates/catalog-openbao" }
 catalog-core = { path = "crates/catalog-core" }
 catalog-proto = { path = "crates/catalog-proto" }
 catalog-server = { path = "crates/catalog-server" }

@@ -1,0 +1,59 @@
+# The ZITADEL feeder: users and project role grants into the catalog. Same
+# image as the server (`localenv apps deploy` pins it), other binary. Its
+# service account's credentials are read from OpenBao (role
+# "catalog-feeder-zitadel", secret/catalog/feeders/zitadel) into memory.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-feeder-zitadel
+  labels: {app: catalog-feeder-zitadel}
+spec:
+  # One at a time: the catalog allows one full run per source anyway.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: catalog-feeder-zitadel}
+  template:
+    metadata:
+      labels: {app: catalog-feeder-zitadel}
+    spec:
+      serviceAccountName: catalog-feeder-zitadel
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: feeder
+          image: catalog
+          command: [/usr/local/bin/catalog-feeder-zitadel]
+          env:
+            - name: CATALOG_URL
+              value: http://catalog.catalog.svc:8080
+            - name: ZITADEL_ISSUER
+              value: https://auth.dev.test
+            - name: OPENBAO_ADDR
+              value: http://openbao.openbao.svc:8200
+            - name: LOG_FORMAT
+              value: json
+            # Trust *.dev.test (ZITADEL).
+            - name: SSL_CERT_FILE
+              value: /etc/dev-test-ca/ca.crt
+          volumeMounts:
+            - {name: dev-test-ca, mountPath: /etc/dev-test-ca, readOnly: true}
+            - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: dev-test-ca
+          configMap: {name: dev-test-ca}
+        - name: openbao-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: openbao, expirationSeconds: 600, path: token}

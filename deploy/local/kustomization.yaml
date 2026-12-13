@@ -1,8 +1,10 @@
-# The catalog server on the local environment. `localenv apps deploy` pins
+# The catalog server and the ZITADEL feeder on the local environment. `localenv apps deploy` pins
 # the `catalog` image to the digest `localenv apps image` pushed.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: catalog
 resources:
+  - serviceaccounts.yaml
   - deployment.yaml
   - service.yaml
+  - feeder-zitadel.yaml

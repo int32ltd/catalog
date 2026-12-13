@@ -1,0 +1,32 @@
+[package]
+name = "catalog-feeder-zitadel"
+description = "Feeds ZITADEL users and project role grants into the catalog: an events poll for speed, a full scan as the safety net."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+catalog-client = { workspace = true, features = ["transport"] }
+catalog-feeder.workspace = true
+catalog-openbao.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tonic.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+axum = { workspace = true, features = ["json"] }
+catalog-server.workspace = true
+catalog-test-db.workspace = true
+sqlx.workspace = true

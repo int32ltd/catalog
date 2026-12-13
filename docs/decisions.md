@@ -148,6 +148,8 @@ catalog-server ─► catalog-service ─► catalog-auth ─┐
                          └──────────► catalog-proto │
 catalog-feeder ─► catalog-client ──► catalog-proto  │
                          └──────────────────────────┘
+catalog-feeder-zitadel ─► catalog-feeder, catalog-openbao
+catalog-server ─► catalog-openbao
 ```
 
 `catalog-core` and `catalog-proto` have no server or database dependencies,
@@ -159,10 +161,42 @@ reason:
   server;
 - `store` holds the viewer-scoped transaction rule;
 - `feeder` keeps run, batch and retry logic out of each feeder;
-- `server` is the only crate that knows about listeners.
+- `server` is the only crate that knows about listeners;
+- `openbao` is the one place that logs in to OpenBao and holds secrets;
+- each feeder (`feeder-zitadel`, …) is its own crate and binary, so a
+  source's API client never reaches the server.
 
 Planned: `catalog-mcp` (MCP server) and `catalog-actions` (self-service
 actions, the only crate that calls OpenFGA).
+
+## Secrets come from OpenBao, not Kubernetes Secrets or the environment
+
+The server and the feeders log in to OpenBao with Kubernetes auth and read
+their secrets into memory at start-up: the database URL, the OIDC settings,
+a feeder's client credentials.
+
+- A Kubernetes Secret is plain text to anyone who may read Secrets in the
+  namespace, and to etcd backups.
+- Environment variables are readable through `/proc/<pid>/environ`, are
+  inherited by child processes, and appear in `kubectl describe` and crash
+  reports.
+- With Kubernetes auth the pod proves who it is with a short-lived projected
+  ServiceAccount token (audience `openbao`, 10 minutes), and gets an OpenBao
+  token (10 minutes) whose policy reads only that workload's paths.
+  Nothing secret is configured, mounted or written.
+
+Alternatives considered: the OpenBao Agent sidecar and the Secrets Store CSI
+driver write the secret to an in-memory file in the pod, which any process
+in the pod can read, and need components localenv doesn't have. Encrypting
+Secrets at rest protects etcd, not the API. Federated workload identity
+(ZITADEL accepting the pod's token) would remove the stored secret
+altogether, but ZITADEL doesn't offer it for service accounts.
+
+A feeder re-reads its credentials when the identity provider refuses them,
+so rotating a secret needs no restart. Settings that aren't secret (URLs,
+intervals) stay in the environment; the server still accepts every setting
+from the environment when `CATALOG_OPENBAO_ADDR` is unset, for tests and
+other deployments.
 
 ## Open
 

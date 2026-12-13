@@ -27,8 +27,9 @@ pub enum AuthMode {
     },
 }
 
-/// Everything the server needs to start.
-#[derive(Debug, Clone)]
+/// Everything the server needs to start. `Debug` leaves out the database
+/// URL, which holds the password.
+#[derive(Clone)]
 pub struct Config {
     /// Where to listen for gRPC and gRPC-Web.
     pub listen: SocketAddr,
@@ -50,6 +51,20 @@ pub struct Config {
     pub source_clients: SourceClients,
     /// Log as JSON lines instead of text.
     pub json_logs: bool,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("listen", &self.listen)
+            .field("database_url", &"…")
+            .field("database_ca_file", &self.database_ca_file)
+            .field("migrate", &self.migrate)
+            .field("identity_source", &self.identity_source)
+            .field("auth", &self.auth)
+            .field("source_clients", &self.source_clients)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Config {
