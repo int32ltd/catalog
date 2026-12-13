@@ -11,6 +11,8 @@ spec:
     metadata:
       labels: {app: catalog}
     spec:
+      serviceAccountName: catalog
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532    # distroless "nonroot"
@@ -22,25 +24,22 @@ spec:
           ports:
             - {name: grpc, containerPort: 8080}
           env:
-            - name: DATABASE_URL
-              valueFrom: {secretKeyRef: {name: catalog-db, key: uri}}
+            # Secrets come from OpenBao, read into memory at start-up with
+            # Kubernetes auth (role "catalog"): the database URL from
+            # secret/postgres/apps/catalog, the issuer and audiences from
+            # secret/zitadel/apps/catalog, the feeders' subjects from
+            # secret/catalog/server. None is in a Kubernetes Secret or the
+            # environment. See deploy/README.md.
+            - name: CATALOG_OPENBAO_ADDR
+              value: http://openbao.openbao.svc:8200
+            - name: CATALOG_OPENBAO_ROLE
+              value: catalog
             # Verify the database server's certificate (verify-full).
             - name: CATALOG_DATABASE_CA_FILE
               value: /etc/dev-test-ca/ca.crt
             # Multiple replicas are safe: sqlx takes an advisory lock.
             - name: CATALOG_MIGRATE
               value: "true"
-            - name: CATALOG_JWT_ISSUER
-              valueFrom: {secretKeyRef: {name: catalog-oidc, key: issuer}}
-            - name: OIDC_PROJECT_ID
-              valueFrom: {secretKeyRef: {name: catalog-oidc, key: project_id}}
-            - name: OIDC_CLIENT_ID
-              valueFrom: {secretKeyRef: {name: catalog-oidc, key: client_id}}
-            # ZITADEL access tokens name the project and the client as audiences.
-            - name: CATALOG_JWT_AUDIENCES
-              value: $(OIDC_PROJECT_ID),$(OIDC_CLIENT_ID)
-            # Users log in through ZITADEL; their token subject is matched to
-            # the external id this source reported for them.
             - name: CATALOG_IDENTITY_SOURCE
               value: zitadel
             - name: CATALOG_LOG_FORMAT
@@ -50,6 +49,7 @@ spec:
               value: /etc/dev-test-ca/ca.crt
           volumeMounts:
             - {name: dev-test-ca, mountPath: /etc/dev-test-ca, readOnly: true}
+            - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
           readinessProbe:
             grpc: {port: 8080, service: catalog.v1.CatalogService}
             periodSeconds: 5
@@ -67,3 +67,9 @@ spec:
       volumes:
         - name: dev-test-ca
           configMap: {name: dev-test-ca}
+        # Proof of identity for OpenBao: short-lived, audience "openbao",
+        # rotated by the kubelet.
+        - name: openbao-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: openbao, expirationSeconds: 600, path: token}

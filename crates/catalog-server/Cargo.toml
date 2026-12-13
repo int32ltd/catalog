@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 catalog-auth.workspace = true
+catalog-openbao.workspace = true
 catalog-core.workspace = true
 catalog-proto.workspace = true
 catalog-service.workspace = true
@@ -27,6 +28,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+axum = { workspace = true, features = ["json"] }
 catalog-test-db.workspace = true
 prost.workspace = true
 reqwest.workspace = true
+serde_json.workspace = true

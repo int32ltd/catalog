@@ -6,6 +6,7 @@
 //! (`main.rs`) only reads the environment, binds and waits for a signal.
 
 pub mod config;
+pub mod secrets;
 
 use std::future::Future;
 use std::str::FromStr;

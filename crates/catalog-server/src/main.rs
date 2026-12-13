@@ -1,5 +1,6 @@
-//! The catalog API server binary: reads the environment, binds, serves until
-//! SIGTERM or Ctrl-C. Everything else is in the library.
+//! The catalog API server binary: reads the environment (and OpenBao, when
+//! configured), binds, serves until SIGTERM or Ctrl-C. Everything else is in
+//! the library.
 
 use catalog_server::config::Config;
 
@@ -13,7 +14,10 @@ async fn main() {
 }
 
 async fn run() -> Result<(), catalog_server::BoxError> {
-    let config = Config::from_vars(|k| std::env::var(k).ok())?;
+    // Secrets from OpenBao (when configured) go straight into the
+    // configuration, never into the environment.
+    let from_bao = catalog_server::secrets::from_openbao(|k| std::env::var(k).ok()).await?;
+    let config = Config::from_vars(|k| from_bao.get(k).cloned().or_else(|| std::env::var(k).ok()))?;
     catalog_server::init_logging(config.json_logs);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting");
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
