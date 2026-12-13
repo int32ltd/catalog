@@ -1,12 +1,14 @@
 //! The catalog API server: configuration, listeners, middleware, health and shutdown.
 //!
 //! One port serves gRPC (HTTP/2) and gRPC-Web (HTTP/1.1 and HTTP/2), plus the
-//! standard gRPC health and reflection services. TLS and browser login are
-//! handled by the gateway in front; see `docs/decisions.md`. The binary
-//! (`main.rs`) only reads the environment, binds and waits for a signal.
+//! standard gRPC health and reflection services. With `CATALOG_PUBLIC_URL`
+//! set it also signs people in for the UI and serves the UI ([`web`]). TLS is
+//! the gateway's. The binary (`main.rs`) only reads the environment, binds
+//! and waits for a signal.
 
 pub mod config;
 pub mod secrets;
+pub mod web;
 
 use std::future::Future;
 use std::str::FromStr;
@@ -57,6 +59,7 @@ pub async fn serve(
     let store = Store::connect(db, store_config).await?;
     tracing::info!(api_role = store.api_role(), "database ready");
 
+    let mut jwt_auth: Option<Arc<JwtAuthenticator>> = None;
     let auth: Arc<dyn Authenticator> = match &config.auth {
         AuthMode::Jwt {
             issuer,
@@ -66,10 +69,11 @@ pub async fn serve(
             let mut c = JwtConfig::new(issuer.clone(), audiences.clone());
             c.jwks_url = jwks_url.clone();
             c.sources = config.source_clients.clone();
-            let jwt = JwtAuthenticator::new(c)?;
+            let jwt = Arc::new(JwtAuthenticator::new(c)?);
             let keys = jwt.prefetch().await?;
             tracing::info!(issuer, keys, "verifying bearer tokens");
-            Arc::new(jwt)
+            jwt_auth = Some(jwt.clone());
+            jwt
         }
         AuthMode::TrustedHeader { header } => {
             tracing::warn!(
@@ -88,11 +92,7 @@ pub async fn serve(
         .register_encoded_file_descriptor_set(tonic_health::pb::FILE_DESCRIPTOR_SET)
         .build_v1()?;
 
-    tracing::info!(listen = %listener.local_addr()?, "serving gRPC and gRPC-Web");
-    let served = Server::builder()
-        .accept_http1(true) // gRPC-Web from browsers may arrive over HTTP/1.1
-        .layer(tonic_web::GrpcWebLayer::new())
-        .add_service(health_service)
+    let api = tonic::service::Routes::new(health_service)
         .add_service(reflection)
         .add_service(CatalogServiceServer::new(CatalogApi::new(
             store.clone(),
@@ -102,9 +102,38 @@ pub async fn serve(
             store.clone(),
             auth,
         )))
+        .prepare()
+        .into_axum_router()
+        // gRPC-Web from browsers may arrive over HTTP/1.1. Only on the gRPC
+        // routes: the layer refuses any other HTTP/1.1 request, which would
+        // include the UI's pages and sign-in.
+        .layer(tonic_web::GrpcWebLayer::new());
+
+    let mut cleaner = None;
+    let app = match (&config.web, &config.auth, jwt_auth) {
+        (Some(web), AuthMode::Jwt { issuer, .. }, Some(jwt)) => {
+            let web = web::Web::new(web.clone(), issuer, jwt, store.pool().clone()).await?;
+            tracing::info!(
+                public_url = web.public_url(),
+                ui = web::assets::embedded(),
+                "signing people in for the UI"
+            );
+            cleaner = Some(tokio::spawn(web.clone().clean_forever()));
+            web::router(web, api)
+        }
+        _ => api,
+    };
+
+    tracing::info!(listen = %listener.local_addr()?, "serving gRPC and gRPC-Web");
+    let served = Server::builder()
+        .accept_http1(true)
+        .add_routes(tonic::service::Routes::from(app))
         .serve_with_incoming_shutdown(TcpIncoming::from(listener), shutdown)
         .await;
 
+    if let Some(c) = cleaner {
+        c.abort();
+    }
     watcher.abort();
     store.pool().close().await;
     served?;

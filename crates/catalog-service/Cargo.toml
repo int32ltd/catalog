@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 catalog-auth.workspace = true
 catalog-core.workspace = true
-catalog-proto.workspace = true
+catalog-proto = { workspace = true, features = ["services"] }
 catalog-store.workspace = true
 chrono.workspace = true
 prost-types.workspace = true

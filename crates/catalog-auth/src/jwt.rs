@@ -259,10 +259,14 @@ fn rejected(e: jsonwebtoken::errors::Error) -> Error {
     Error::Unauthenticated(format!("invalid token: {e}"))
 }
 
-#[async_trait::async_trait]
-impl Authenticator for JwtAuthenticator {
-    async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, Error> {
-        let token = bearer(headers)?;
+impl JwtAuthenticator {
+    /// Verifies a JWT's signature, `iss`, `exp`, `nbf` and that `aud` names
+    /// one of `audiences`, and returns its claims.
+    async fn verify<T: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+        audiences: &[String],
+    ) -> Result<T, Error> {
         let header = jsonwebtoken::decode_header(token).map_err(rejected)?;
         if !ALLOWED.contains(&header.alg) {
             return Err(Error::Unauthenticated(format!(
@@ -283,13 +287,51 @@ impl Authenticator for JwtAuthenticator {
 
         let mut v = Validation::new(header.alg);
         v.set_issuer(&[&self.config.issuer]);
-        v.set_audience(&self.config.audiences);
+        v.set_audience(audiences);
         v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         v.leeway = self.config.leeway.as_secs();
         v.validate_nbf = true;
-        let claims = jsonwebtoken::decode::<Claims>(token, &key, &v)
+        Ok(jsonwebtoken::decode::<T>(token, &key, &v)
             .map_err(rejected)?
-            .claims;
+            .claims)
+    }
+
+    /// Verifies an OpenID Connect ID token issued to `client_id`: signature,
+    /// issuer, audience, expiry. The caller checks the nonce.
+    pub async fn verify_id_token(&self, token: &str, client_id: &str) -> Result<IdToken, Error> {
+        let claims: IdToken = self.verify(token, &[client_id.to_owned()]).await?;
+        if claims.sub.is_empty() {
+            return Err(Error::Unauthenticated(
+                "ID token has an empty subject".into(),
+            ));
+        }
+        Ok(claims)
+    }
+}
+
+/// The claims of a verified ID token that sign-in uses.
+#[derive(Debug, Clone, Deserialize)]
+pub struct IdToken {
+    /// The user: the same subject as their access tokens.
+    pub sub: String,
+    /// Echo of the nonce sent with the authorization request.
+    #[serde(default)]
+    pub nonce: Option<String>,
+    /// Display name, when the provider includes it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Login name, when the provider includes it.
+    #[serde(default)]
+    pub preferred_username: Option<String>,
+    /// Expiry, seconds since the epoch.
+    pub exp: u64,
+}
+
+#[async_trait::async_trait]
+impl Authenticator for JwtAuthenticator {
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, Error> {
+        let token = bearer(headers)?;
+        let claims: Claims = self.verify(token, &self.config.audiences).await?;
         if claims.sub.is_empty() {
             return Err(Error::Unauthenticated("token has an empty subject".into()));
         }

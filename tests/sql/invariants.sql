@@ -91,6 +91,16 @@ end $$;
 reset role;
 
 -- ---------------------------------------------------------------------------
+\echo 'browser sessions are out of reach of the API role'
+set local role :"api_role";
+do $$ begin
+  perform 1 from session.session limit 1;
+  assert false, 'the API role read session.session';
+exception when insufficient_privilege then null;
+end $$;
+reset role;
+
+-- ---------------------------------------------------------------------------
 \echo 'the change log is append-only'
 do $$ begin
   begin

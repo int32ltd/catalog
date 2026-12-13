@@ -1,0 +1,36 @@
+[package]
+name = "catalog-ui"
+description = "The catalog's browser UI: Rust compiled to WebAssembly, for exploring resources and their relationships."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+# Everything the browser runs. Keep it this short: see
+# docs/decisions.md, "The UI: WebAssembly, served and signed in by the server".
+[dependencies]
+catalog-proto.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+
+# The browser bindings; the rest is plain Rust, tested natively.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+  "console", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusEvent",
+  "Headers", "History", "HtmlAnchorElement", "HtmlElement", "HtmlFormElement",
+  "HtmlInputElement", "HtmlSelectElement", "KeyboardEvent", "Location", "MouseEvent",
+  "Node", "NodeList", "PointerEvent", "PopStateEvent", "Request", "RequestCredentials",
+  "RequestInit", "Response", "Storage", "SvgElement", "Text", "UrlSearchParams",
+  "WheelEvent", "Window",
+] }

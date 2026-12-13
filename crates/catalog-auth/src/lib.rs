@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use catalog_core::{Error, Principal, SourceId};
 pub use headers::TrustedHeaders;
 use http::HeaderMap;
-pub use jwt::{JwtAuthenticator, JwtConfig};
+pub use jwt::{IdToken, JwtAuthenticator, JwtConfig};
 
 /// Turns request headers into the principal that sent them.
 #[async_trait::async_trait]

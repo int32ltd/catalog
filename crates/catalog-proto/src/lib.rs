@@ -1,4 +1,5 @@
-//! Protobuf contract of the catalog API: generated messages, gRPC server traits and clients.
+//! Protobuf contract of the catalog API: generated messages and, with the
+//! default `services` feature, gRPC server traits and clients.
 //!
 //! The source of truth is `proto/` at the repository root. Messages use
 //! `prost_types` for the well-known types (`Struct`, `Timestamp`).
@@ -7,7 +8,7 @@
 /// `proto/README.md` for the compatibility rules.
 pub mod v1 {
     #![allow(missing_docs, clippy::all)]
-    tonic::include_proto!("catalog.v1");
+    include!(concat!(env!("OUT_DIR"), "/catalog.v1.rs"));
 }
 
 /// The encoded `FileDescriptorSet` of every file in `proto/`, including the

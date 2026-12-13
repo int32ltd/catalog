@@ -29,7 +29,8 @@ First time, in this order:
 
 ```
 localenv apps apply .            # namespace, database and roles, OIDC client, route
-deploy/openbao/setup.sh          # OpenBao roles and policies, the feeder's ZITADEL account
+deploy/openbao/setup.sh          # OpenBao roles and policies, the feeder's ZITADEL account,
+                                 # the UI's sign-in client, the session key
 localenv apps image .            # build and push the image
 localenv apps deploy .           # deploy/local, pinned to the pushed digest
 
@@ -52,9 +53,35 @@ catalog refuses writes from an unknown source. Then:
 localenv apps logs catalog       # or: kubectl -n catalog logs deploy/catalog-feeder-zitadel
 ```
 
-shows a full scan, then an events poll every 30 seconds. Log in at
-`https://catalog.dev.test` and your ZITADEL user is a catalog user, a member
-of the `identity_group:<project id>:<role>` groups you hold.
+shows a full scan, then an events poll every 30 seconds. Open
+`https://catalog.dev.test`: it sends you to ZITADEL to sign in and back to
+the UI. Your ZITADEL user is a catalog user, a member of the
+`identity_group:<project id>:<role>` groups you hold.
+
+### The UI
+
+The server serves the UI (`crates/catalog-ui`, Rust compiled to
+WebAssembly) and signs people in itself, as a confidential OIDC client:
+
+| Path | What |
+|---|---|
+| `/`, `/o/…` | the UI's page; the UI routes in the browser |
+| `/assets/…` | the UI's files, named by content hash, cached for a year |
+| `/auth/login?return=/o/…` | starts sign-in (code flow with PKCE) |
+| `/auth/callback` | ZITADEL's redirect; sets cookie `__Host-catalog-session` |
+| `/auth/session` | who is signed in (JSON), or 401 |
+| `/auth/logout` (POST) | ends the session, then ZITADEL's end-session page |
+
+Tokens stay on the server, encrypted (AES-256-GCM) in schema `session` of
+the catalog database; the browser only has a random cookie. A UI call to
+`/catalog.v1.CatalogService/*` from the same origin with the cookie gets the
+session's access token, refreshed when it is about to expire. The cookie is
+never used for `IngestService`, or from another origin. Why: the
+[UI's reference](https://github.com/int32ltd/platform/tree/main/docs/catalog-ui).
+
+To build the UI outside the image: `crates/catalog-ui/build.sh` (needs the
+`wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version in
+`Cargo.lock`), then `cargo build -p catalog-server --features ui`.
 
 The Service port is `appProtocol: kubernetes.io/h2c`, so Envoy Gateway
 speaks HTTP/2 to the pod. Native gRPC needs that; gRPC-Web from browsers
@@ -82,11 +109,11 @@ into memory at start-up (why: [decisions](../docs/decisions.md#secrets-come-from
 
 | Workload | ServiceAccount (ns `catalog`) | OpenBao role and policy | Reads (KV v2 mount `secret/`) |
 |---|---|---|---|
-| server | `catalog` | `catalog` | `postgres/apps/catalog` (`uri`), `zitadel/apps/catalog` (`issuer`, `project_id`, `client_id`), `catalog/server` (`source_clients`, optional) |
+| server | `catalog` | `catalog` | `postgres/apps/catalog` (`uri`), `zitadel/apps/catalog` (`issuer`, `project_id`, `client_id`), `catalog/server` (`source_clients`, `session_key`), `catalog/ui-oidc` (`client_id`, `client_secret`) |
 | ZITADEL feeder | `catalog-feeder-zitadel` | `catalog-feeder-zitadel` | `catalog/feeders/zitadel` (`client_id`, `client_secret`, `catalog_project_id`) |
 
 `postgres/apps/catalog` and `zitadel/apps/catalog` are written by
-`localenv apps apply`; the other two by `deploy/openbao/setup.sh`.
+`localenv apps apply`; the others by `deploy/openbao/setup.sh`.
 
 The equivalent by hand, with `bao` logged in as an admin:
 
@@ -95,6 +122,7 @@ bao policy write catalog - <<'HCL'
 path "secret/data/postgres/apps/catalog" { capabilities = ["read"] }
 path "secret/data/zitadel/apps/catalog"  { capabilities = ["read"] }
 path "secret/data/catalog/server"        { capabilities = ["read"] }
+path "secret/data/catalog/ui-oidc"       { capabilities = ["read"] }
 HCL
 bao write auth/kubernetes/role/catalog \
   bound_service_account_names=catalog bound_service_account_namespaces=catalog \
@@ -112,6 +140,13 @@ In ZITADEL, the feeder is service account `catalog-feeder-zitadel` with JWT
 access tokens and instance role `IAM_OWNER_VIEWER` (read-only: users,
 project grants, events). Its client secret goes from ZITADEL's answer into
 OpenBao on stdin, so it is never shown.
+
+The UI signs in with ZITADEL web application `catalog-ui` in the catalog's
+project: code flow with refresh tokens, client secret sent as HTTP basic
+auth, redirect `https://catalog.dev.test/auth/callback`, JWT access tokens.
+Its secret reaches OpenBao the same way. The session key is
+`openssl rand -hex 32`, piped into OpenBao and created once: replacing it
+signs everyone out.
 
 **Rotating the feeder's secret:** `deploy/openbao/setup.sh --rotate`.
 ZITADEL revokes the old secret at once. The feeder keeps its current access
@@ -143,7 +178,8 @@ are never put in the environment:
 | `CATALOG_OPENBAO_JWT_PATH` | `/var/run/secrets/openbao/token` | projected ServiceAccount token |
 | `CATALOG_OPENBAO_DATABASE_PATH` | `postgres/apps/catalog` | key `uri` → `DATABASE_URL`; empty: skip |
 | `CATALOG_OPENBAO_OIDC_PATH` | `zitadel/apps/catalog` | keys `issuer` → `CATALOG_JWT_ISSUER`, `project_id`,`client_id` → `CATALOG_JWT_AUDIENCES`; empty or `CATALOG_AUTH=trusted-header`: skip |
-| `CATALOG_OPENBAO_SETTINGS_PATH` | `catalog/server` | key `source_clients` → `CATALOG_SOURCE_CLIENTS`; may be absent; empty: skip |
+| `CATALOG_OPENBAO_SETTINGS_PATH` | `catalog/server` | keys `source_clients` → `CATALOG_SOURCE_CLIENTS`, `session_key` → `CATALOG_SESSION_KEY`; may be absent; empty: skip |
+| `CATALOG_OPENBAO_UI_OIDC_PATH` | `catalog/ui-oidc` | keys `client_id`, `client_secret` → `CATALOG_UI_CLIENT_ID`, `CATALOG_UI_CLIENT_SECRET`; read only with `CATALOG_PUBLIC_URL` |
 | `DATABASE_URL` | required | PostgreSQL URL of the database owner |
 | `CATALOG_DATABASE_CA_FILE` | unset | CA certificate for the database server; when set, TLS is `verify-full` |
 | `CATALOG_MIGRATE` | `false` | apply migrations before serving (safe with several replicas: sqlx takes an advisory lock) |
@@ -153,6 +189,11 @@ are never put in the environment:
 | `CATALOG_JWT_AUDIENCES` | required for `jwt` | comma-separated accepted `aud` values |
 | `CATALOG_JWT_JWKS_URL` | discovery | key set URL, if discovery isn't wanted |
 | `CATALOG_TRUSTED_SUBJECT_HEADER` | `x-jwt-sub` | header with the verified subject, for `trusted-header` |
+| `CATALOG_PUBLIC_URL` | unset | the UI's origin, for example `https://catalog.dev.test`. Set: serve the UI and sign people in (needs `jwt` and the four below) |
+| `CATALOG_UI_CLIENT_ID` | required for the UI | the UI's OIDC client |
+| `CATALOG_UI_CLIENT_SECRET` | required for the UI | its secret |
+| `CATALOG_PROJECT_ID` | required for the UI; from the OIDC path | the ZITADEL project the access token must be for (`urn:zitadel:iam:org:project:id:<id>:aud`) |
+| `CATALOG_SESSION_KEY` | required for the UI | 64 hex digits: AES-256-GCM key for tokens at rest |
 | `CATALOG_SOURCE_CLIENTS` | empty | `subject=source,…`: token subjects that are feeders writing as a source |
 | `CATALOG_IDENTITY_SOURCE` | `entra-id` | the source whose external ids are users' token subjects |
 | `CATALOG_STATEMENT_TIMEOUT_MS` | `5000` | per-statement limit for reads |

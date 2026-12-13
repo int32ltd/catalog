@@ -2,7 +2,8 @@
 //! messages, the server trait and the client with tonic-prost-build.
 //!
 //! No transport code is generated: the client works over any tonic channel,
-//! including tonic-web-wasm-client in the browser.
+//! including tonic-web-wasm-client in the browser. Without the `services`
+//! feature, only the messages are generated.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = "../../proto";
@@ -21,8 +22,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.join("catalog_descriptor.bin"),
         prost::Message::encode_to_vec(&fds),
     )?;
+    let services = std::env::var_os("CARGO_FEATURE_SERVICES").is_some();
     tonic_prost_build::configure()
         .build_transport(false)
+        .build_client(services)
+        .build_server(services)
         .compile_fds(fds)?;
     Ok(())
 }

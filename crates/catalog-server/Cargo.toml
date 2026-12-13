@@ -11,13 +11,23 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Embed the built UI (crates/catalog-ui/dist) and serve it.
+ui = []
+
 [dependencies]
+aws-lc-rs.workspace = true
+axum = { workspace = true, features = ["query"] }
 catalog-auth.workspace = true
 catalog-openbao.workspace = true
 catalog-core.workspace = true
-catalog-proto.workspace = true
+catalog-proto = { workspace = true, features = ["services"] }
 catalog-service.workspace = true
 catalog-store.workspace = true
+hex.workspace = true
+reqwest = { workspace = true, features = ["form"] }
+serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tonic = { workspace = true, features = ["transport", "router"] }
@@ -28,8 +38,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-axum = { workspace = true, features = ["json"] }
+axum = { workspace = true, features = ["json", "query", "form"] }
+jsonwebtoken.workspace = true
 catalog-test-db.workspace = true
 prost.workspace = true
-reqwest.workspace = true
-serde_json.workspace = true
