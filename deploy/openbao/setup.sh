@@ -23,7 +23,7 @@ set -euo pipefail
 rotate=false
 [ "${1:-}" = --rotate ] && rotate=true
 cd "${LOCALENV_DIR:-$HOME/projects/F28956/kind}"
-root_token=$(jq -r .root_token .openbao-init.json)
+root_token=$(jq -r .root_token openbao/.openbao-init.json)
 bao() { kubectl --context kind-kind exec -i -n openbao openbao-0 -- env BAO_TOKEN="$root_token" bao "$@"; }
 api() { bash zitadel/api.sh "$@"; }
 
