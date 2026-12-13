@@ -150,6 +150,7 @@ catalog-feeder ─► catalog-client ──► catalog-proto  │
                          └──────────────────────────┘
 catalog-feeder-zitadel ─► catalog-feeder, catalog-openbao
 catalog-server ─► catalog-openbao
+catalog-ui ─► catalog-proto (no tonic)   embedded by catalog-server --features ui
 ```
 
 `catalog-core` and `catalog-proto` have no server or database dependencies,
@@ -164,7 +165,8 @@ reason:
 - `server` is the only crate that knows about listeners;
 - `openbao` is the one place that logs in to OpenBao and holds secrets;
 - each feeder (`feeder-zitadel`, …) is its own crate and binary, so a
-  source's API client never reaches the server.
+  source's API client never reaches the server;
+- `ui` runs in the browser; the server only embeds its built files.
 
 Planned: `catalog-mcp` (MCP server) and `catalog-actions` (self-service
 actions, the only crate that calls OpenFGA).
@@ -197,6 +199,28 @@ so rotating a secret needs no restart. Settings that aren't secret (URLs,
 intervals) stay in the environment; the server still accepts every setting
 from the environment when `CATALOG_OPENBAO_ADDR` is unset, for tests and
 other deployments.
+
+## The UI: WebAssembly, served and signed in by the server
+
+The UI (`catalog-ui`) is Rust compiled to WebAssembly, with no UI framework
+and no JavaScript packages: `wasm-bindgen`, `web-sys`, `js-sys`, and the
+protobuf types from `catalog-proto` built without tonic (feature `services`
+off: 15 crates instead of 44). It speaks gRPC-Web with `fetch`, so the API
+it uses is the one every client uses. The design and why:
+[platform `docs/catalog-ui`](https://github.com/int32ltd/platform/tree/main/docs/catalog-ui).
+
+The server is also the UI's OIDC client (a backend for frontend), rather
+than Envoy Gateway's OIDC filter, because that filter reads its client
+secret from a Kubernetes Secret, and this repository keeps secrets in
+OpenBao only. The browser holds a random cookie; the tokens stay on the
+server, encrypted, in schema `session`, which the API roles can't read. The
+cookie works only for the read API and only from the UI's origin, so
+another site can't make the browser call the catalog with it, and a
+browser session can never write as a source.
+
+One origin for the UI, sign-in and the API: no CORS, `SameSite=Strict`, and
+a Content Security Policy of `'self'` (plus `'wasm-unsafe-eval'` to run
+WebAssembly).
 
 ## Open
 

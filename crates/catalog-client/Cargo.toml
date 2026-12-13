@@ -21,7 +21,7 @@ transport = ["tonic/transport", "tonic/tls-aws-lc", "tonic/tls-native-roots", "d
 [dependencies]
 async-trait.workspace = true
 bytes.workspace = true
-catalog-proto.workspace = true
+catalog-proto = { workspace = true, features = ["services"] }
 http-body.workspace = true
 prost-types.workspace = true
 reqwest = { workspace = true, optional = true, features = ["form"] }

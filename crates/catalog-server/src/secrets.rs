@@ -13,6 +13,9 @@
 //! | `CATALOG_JWT_ISSUER` | `CATALOG_OPENBAO_OIDC_PATH` (default `zitadel/apps/catalog`) | `issuer` |
 //! | `CATALOG_JWT_AUDIENCES` | the same | `project_id`, `client_id` |
 //! | `CATALOG_SOURCE_CLIENTS` | `CATALOG_OPENBAO_SETTINGS_PATH` (default `catalog/server`), optional | `source_clients` |
+//! | `CATALOG_PROJECT_ID` | the OIDC path | `project_id` |
+//! | `CATALOG_SESSION_KEY` | the settings path, when `CATALOG_PUBLIC_URL` is set | `session_key` |
+//! | `CATALOG_UI_CLIENT_ID`, `CATALOG_UI_CLIENT_SECRET` | `CATALOG_OPENBAO_UI_OIDC_PATH` (default `catalog/ui-oidc`), when `CATALOG_PUBLIC_URL` is set | `client_id`, `client_secret` |
 //!
 //! An empty path skips that read. Values from OpenBao take precedence over
 //! the environment.
@@ -63,6 +66,7 @@ pub async fn from_openbao(
             "CATALOG_JWT_AUDIENCES".into(),
             format!("{},{}", key("project_id")?, key("client_id")?),
         );
+        out.insert("CATALOG_PROJECT_ID".into(), key("project_id")?);
     }
 
     let settings = path("CATALOG_OPENBAO_SETTINGS_PATH", "catalog/server");
@@ -72,9 +76,25 @@ pub async fn from_openbao(
                 if let Some(v) = s.get("source_clients") {
                     out.insert("CATALOG_SOURCE_CLIENTS".into(), v.expose().to_owned());
                 }
+                if let Some(v) = s.get("session_key") {
+                    out.insert("CATALOG_SESSION_KEY".into(), v.expose().to_owned());
+                }
             }
             Err(BaoError::NotFound(_)) => {}
             Err(e) => return Err(e.into()),
+        }
+    }
+    let ui = path("CATALOG_OPENBAO_UI_OIDC_PATH", "catalog/ui-oidc");
+    if get("CATALOG_PUBLIC_URL").is_some() && !ui.is_empty() {
+        let s = bao.read(&ui).await?;
+        for (k, name) in [
+            ("client_id", "CATALOG_UI_CLIENT_ID"),
+            ("client_secret", "CATALOG_UI_CLIENT_SECRET"),
+        ] {
+            let v = s
+                .get(k)
+                .ok_or_else(|| format!("openbao {ui}: no key {k}"))?;
+            out.insert(name.into(), v.expose().to_owned());
         }
     }
     Ok(out)

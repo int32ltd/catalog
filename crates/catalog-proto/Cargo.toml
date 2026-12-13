@@ -1,6 +1,6 @@
 [package]
 name = "catalog-proto"
-description = "Protobuf contract of the catalog API: generated messages, gRPC server traits and clients."
+description = "Protobuf contract of the catalog API: generated messages and, with `services`, gRPC server traits and clients."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,8 +11,14 @@ publish.workspace = true
 [dependencies]
 prost.workspace = true
 prost-types.workspace = true
-tonic.workspace = true
-tonic-prost.workspace = true
+tonic = { workspace = true, optional = true }
+tonic-prost = { workspace = true, optional = true }
+
+[features]
+default = ["services"]
+# The gRPC server traits and clients (tonic). Without it, only the messages:
+# what a browser app needs, with 17 crates instead of 44.
+services = ["dep:tonic", "dep:tonic-prost"]
 
 [build-dependencies]
 prost.workspace = true

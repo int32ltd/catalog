@@ -27,6 +27,35 @@ pub enum AuthMode {
     },
 }
 
+/// Browser sign-in for the UI: the server runs the OIDC code flow and keeps
+/// tokens server-side. `Debug` leaves out the secret and the key.
+#[derive(Clone)]
+pub struct WebConfig {
+    /// The origin people use, for example `https://catalog.dev.test`: the
+    /// redirect URI is built from it, and cookie-authenticated API calls
+    /// must come from it.
+    pub public_url: String,
+    /// The UI's OIDC client (a confidential web client).
+    pub client_id: String,
+    /// Its secret.
+    pub client_secret: String,
+    /// The catalog's project at the identity provider, for the audience
+    /// scope of the UI's access tokens.
+    pub project_id: String,
+    /// AES-256-GCM key for tokens at rest.
+    pub session_key: [u8; 32],
+}
+
+impl std::fmt::Debug for WebConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebConfig")
+            .field("public_url", &self.public_url)
+            .field("client_id", &self.client_id)
+            .field("project_id", &self.project_id)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Everything the server needs to start. `Debug` leaves out the database
 /// URL, which holds the password.
 #[derive(Clone)]
@@ -51,6 +80,8 @@ pub struct Config {
     pub source_clients: SourceClients,
     /// Log as JSON lines instead of text.
     pub json_logs: bool,
+    /// Browser sign-in and the UI; `None` serves the API only.
+    pub web: Option<WebConfig>,
 }
 
 impl std::fmt::Debug for Config {
@@ -63,6 +94,7 @@ impl std::fmt::Debug for Config {
             .field("identity_source", &self.identity_source)
             .field("auth", &self.auth)
             .field("source_clients", &self.source_clients)
+            .field("web", &self.web)
             .finish_non_exhaustive()
     }
 }
@@ -116,7 +148,42 @@ impl Config {
             }
         };
 
+        let web = match get("CATALOG_PUBLIC_URL") {
+            None => None,
+            Some(url) => {
+                if !matches!(auth, AuthMode::Jwt { .. }) {
+                    return Err(Error::invalid(
+                        "CATALOG_PUBLIC_URL (browser sign-in) needs CATALOG_AUTH=jwt",
+                    ));
+                }
+                let url = url.trim().trim_end_matches('/').to_owned();
+                let host = url
+                    .strip_prefix("https://")
+                    .or_else(|| url.strip_prefix("http://localhost").map(|_| "localhost"));
+                if host.is_none_or(|h| h.is_empty() || h.contains('/')) {
+                    return Err(Error::invalid(format!(
+                        "CATALOG_PUBLIC_URL={url:?}: expected an origin like https://catalog.example.com"
+                    )));
+                }
+                let key = required("CATALOG_SESSION_KEY")?;
+                let key = hex::decode(key.trim())
+                    .ok()
+                    .and_then(|k| <[u8; 32]>::try_from(k).ok())
+                    .ok_or_else(|| {
+                        Error::invalid("CATALOG_SESSION_KEY: expected 64 hex digits (32 bytes)")
+                    })?;
+                Some(WebConfig {
+                    public_url: url,
+                    client_id: required("CATALOG_UI_CLIENT_ID")?,
+                    client_secret: required("CATALOG_UI_CLIENT_SECRET")?,
+                    project_id: required("CATALOG_PROJECT_ID")?,
+                    session_key: key,
+                })
+            }
+        };
+
         Ok(Self {
+            web,
             listen,
             database_url: required("DATABASE_URL")?,
             database_ca_file: get("CATALOG_DATABASE_CA_FILE").map(PathBuf::from),
@@ -195,6 +262,59 @@ mod tests {
             vars.retain(|(k, _)| *k != bad.0);
             vars.push(bad);
             assert!(from(&vars).is_err(), "{bad:?} accepted");
+        }
+    }
+
+    #[test]
+    fn browser_sign_in_is_on_with_a_public_url_and_needs_its_settings() {
+        let key = "ab".repeat(32);
+        let base = vec![
+            ("DATABASE_URL", "postgres://x"),
+            ("CATALOG_JWT_ISSUER", "https://auth.dev.test"),
+            ("CATALOG_JWT_AUDIENCES", "123"),
+        ];
+        assert!(from(&base).unwrap().web.is_none());
+        let mut full = base.clone();
+        full.extend([
+            ("CATALOG_PUBLIC_URL", "https://catalog.dev.test/"),
+            ("CATALOG_SESSION_KEY", key.as_str()),
+            ("CATALOG_UI_CLIENT_ID", "ui"),
+            ("CATALOG_UI_CLIENT_SECRET", "s3cret"),
+            ("CATALOG_PROJECT_ID", "123"),
+        ]);
+        let web = from(&full).unwrap().web.unwrap();
+        assert_eq!(web.public_url, "https://catalog.dev.test");
+        assert_eq!(web.session_key, [0xab; 32]);
+        let shown = format!("{web:?}");
+        assert!(
+            !shown.contains("s3cret") && !shown.contains(&key),
+            "{shown}"
+        );
+
+        // Each setting is required; the URL must be an origin; the key 32 bytes.
+        for missing in [
+            "CATALOG_SESSION_KEY",
+            "CATALOG_UI_CLIENT_ID",
+            "CATALOG_UI_CLIENT_SECRET",
+            "CATALOG_PROJECT_ID",
+        ] {
+            let vars: Vec<_> = full
+                .iter()
+                .copied()
+                .filter(|(k, _)| *k != missing)
+                .collect();
+            assert!(from(&vars).is_err(), "{missing} not required");
+        }
+        for (k, v) in [
+            ("CATALOG_PUBLIC_URL", "http://catalog.dev.test"),
+            ("CATALOG_PUBLIC_URL", "https://catalog.dev.test/ui"),
+            ("CATALOG_PUBLIC_URL", "https://"),
+            ("CATALOG_SESSION_KEY", "abcd"),
+            ("CATALOG_AUTH", "trusted-header"),
+        ] {
+            let mut vars: Vec<_> = full.iter().copied().filter(|(n, _)| *n != k).collect();
+            vars.push((k, v));
+            assert!(from(&vars).is_err(), "{k}={v} accepted");
         }
     }
 }

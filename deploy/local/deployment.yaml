@@ -28,12 +28,17 @@ spec:
             # Kubernetes auth (role "catalog"): the database URL from
             # secret/postgres/apps/catalog, the issuer and audiences from
             # secret/zitadel/apps/catalog, the feeders' subjects from
-            # secret/catalog/server. None is in a Kubernetes Secret or the
-            # environment. See deploy/README.md.
+            # secret/catalog/server, secret/catalog/ui-oidc. None is in a
+            # Kubernetes Secret or the environment. See deploy/README.md.
             - name: CATALOG_OPENBAO_ADDR
               value: http://openbao.openbao.svc:8200
             - name: CATALOG_OPENBAO_ROLE
               value: catalog
+            # Sign people in for the UI and serve it from this origin. The
+            # UI's client secret and the session key come from OpenBao
+            # (secret/catalog/ui-oidc, secret/catalog/server).
+            - name: CATALOG_PUBLIC_URL
+              value: https://catalog.dev.test
             # Verify the database server's certificate (verify-full).
             - name: CATALOG_DATABASE_CA_FILE
               value: /etc/dev-test-ca/ca.crt
