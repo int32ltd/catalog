@@ -179,41 +179,46 @@ where
         Ok(self.ingestion().start_run(req).await?.into_inner().run_id)
     }
 
-    /// Writes one batch; `run_id` 0 for writes outside a run.
-    pub async fn ingest(
-        &self,
-        run_id: i64,
-        observations: Vec<pb::Observation>,
-    ) -> Result<i32, Status> {
-        let req = self
-            .request(pb::IngestRequest {
-                run_id,
-                observations,
-            })
-            .await?;
-        Ok(self.ingestion().ingest(req).await?.into_inner().written)
+    /// Writes one batch: observations, retractions and cursor updates in one
+    /// transaction. `run_id` 0 for writes outside a run.
+    pub async fn ingest(&self, batch: pb::IngestRequest) -> Result<pb::IngestResponse, Status> {
+        let req = self.request(batch).await?;
+        Ok(self.ingestion().ingest(req).await?.into_inner())
     }
 
-    /// The caller's source no longer sees `reference`.
-    pub async fn retract(&self, reference: &str, reason: &str) -> Result<bool, Status> {
+    /// The caller's source no longer has `reference`, as of `observed_at`
+    /// (`None`: when the server handles it).
+    pub async fn retract(
+        &self,
+        reference: &str,
+        reason: &str,
+        observed_at: Option<prost_types::Timestamp>,
+    ) -> Result<bool, Status> {
         let req = self
             .request(pb::RetractRequest {
                 r#ref: reference.into(),
                 reason: reason.into(),
+                observed_at,
             })
             .await?;
         Ok(self.ingestion().retract(req).await?.into_inner().retracted)
     }
 
-    /// Finishes a run.
-    pub async fn finish_run(&self, run_id: i64) -> Result<pb::RunStatus, Status> {
+    /// Finishes a run: its status and counts.
+    pub async fn finish_run(&self, run_id: i64) -> Result<pb::FinishRunResponse, Status> {
         let req = self.request(pb::FinishRunRequest { run_id }).await?;
+        Ok(self.ingestion().finish_run(req).await?.into_inner())
+    }
+
+    /// The caller's source's stored cursors.
+    pub async fn cursors(&self) -> Result<Vec<pb::Cursor>, Status> {
+        let req = self.request(pb::GetCursorsRequest {}).await?;
         Ok(self
             .ingestion()
-            .finish_run(req)
+            .get_cursors(req)
             .await?
             .into_inner()
-            .status())
+            .cursors)
     }
 
     /// Abandons a run.

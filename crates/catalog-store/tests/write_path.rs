@@ -3,7 +3,7 @@
 //! runs are held on a suspicious drop.
 
 use catalog_core::{Error, Kind, Ref, SourceId, Viewer};
-use catalog_store::{Observation, RunMode, RunStatus, Store, StoreConfig};
+use catalog_store::{Observation, Retraction, RunMode, RunStatus, Store, StoreConfig};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -156,7 +156,10 @@ async fn runs_belong_to_the_source_that_started_them() {
 
     // Its own source can.
     let mut tx = store.write_as(&source("aws-prod-4711")).await.unwrap();
-    assert_eq!(tx.finish_run(run).await.unwrap(), RunStatus::Completed);
+    assert_eq!(
+        tx.finish_run(run).await.unwrap().status,
+        RunStatus::Completed
+    );
     tx.commit().await.unwrap();
 
     // A finished run takes no more writes.
@@ -183,7 +186,7 @@ async fn a_full_run_that_sees_too_little_is_held() {
     tx.ingest(Some(run), &aws(&["checkout-events"]))
         .await
         .unwrap();
-    assert_eq!(tx.finish_run(run).await.unwrap(), RunStatus::Held);
+    assert_eq!(tx.finish_run(run).await.unwrap().status, RunStatus::Held);
     tx.commit().await.unwrap();
 
     // Seeing all three completes.
@@ -195,7 +198,10 @@ async fn a_full_run_that_sees_too_little_is_held() {
     )
     .await
     .unwrap();
-    assert_eq!(tx.finish_run(run).await.unwrap(), RunStatus::Completed);
+    assert_eq!(
+        tx.finish_run(run).await.unwrap().status,
+        RunStatus::Completed
+    );
     tx.commit().await.unwrap();
 
     // An abandoned run is failed and takes no more writes.
@@ -219,8 +225,109 @@ async fn retracting_twice_is_harmless() {
     let store = store(&pool).await;
     let repo = r("repository:github/acme/checkout-service");
     let mut tx = store.write_as(&source("github")).await.unwrap();
-    assert!(tx.retract(&repo, Some("archived")).await.unwrap());
+    let gone = Retraction {
+        reference: repo,
+        reason: Some("archived".into()),
+        observed_at: None,
+    };
+    assert!(tx.retract(&gone).await.unwrap());
     tx.commit().await.unwrap();
     let mut tx = store.write_as(&source("github")).await.unwrap();
-    assert!(!tx.retract(&repo, None).await.unwrap());
+    assert!(!tx.retract(&gone).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_second_full_run_is_refused_while_one_runs() {
+    let Some(db) = catalog_test_db::seeded().await else {
+        return;
+    };
+    let pool = db.pool(1).await;
+    let store = store(&pool).await;
+    let mut tx = store.write_as(&source("github")).await.unwrap();
+    tx.start_run(RunMode::Full).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = store.write_as(&source("github")).await.unwrap();
+    let err = tx.start_run(RunMode::Full).await.unwrap_err();
+    assert!(matches!(err, Error::AlreadyExists(_)), "{err:?}");
+    drop(tx);
+    // Delta runs, and other sources' full runs, are unaffected.
+    let mut tx = store.write_as(&source("github")).await.unwrap();
+    tx.start_run(RunMode::Delta).await.unwrap();
+    drop(tx);
+    let mut tx = store.write_as(&source("hris")).await.unwrap();
+    tx.start_run(RunMode::Full).await.unwrap();
+}
+
+#[tokio::test]
+async fn cursors_commit_with_the_batch_or_not_at_all() {
+    let Some(db) = catalog_test_db::seeded().await else {
+        return;
+    };
+    let pool = db.pool(1).await;
+    let store = store(&pool).await;
+    let github = source("github");
+
+    // A batch that fails takes its cursor update with it.
+    let mut tx = store.write_as(&github).await.unwrap();
+    tx.set_cursor("events", Some("41")).await.unwrap();
+    assert!(
+        tx.ingest(
+            None,
+            &[Observation::new(Kind::new("user").unwrap(), "mallory")]
+        )
+        .await
+        .is_err()
+    );
+    drop(tx);
+    let mut tx = store.write_as(&github).await.unwrap();
+    assert!(tx.cursors().await.unwrap().is_empty());
+
+    tx.ingest(None, &[component("from-an-event")])
+        .await
+        .unwrap();
+    tx.set_cursor("events", Some("42")).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = store.write_as(&github).await.unwrap();
+    let cursors = tx.cursors().await.unwrap();
+    assert_eq!(cursors.len(), 1);
+    assert_eq!(
+        (cursors[0].stream.as_str(), cursors[0].value.as_str()),
+        ("events", "42")
+    );
+    tx.set_cursor("events", None).await.unwrap();
+    assert!(tx.cursors().await.unwrap().is_empty());
+
+    // Invalid stream names are the feeder's mistake.
+    let err = tx.set_cursor("Not Valid", Some("1")).await.unwrap_err();
+    assert!(matches!(err, Error::InvalidArgument(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn late_writes_are_ignored() {
+    let Some(db) = catalog_test_db::seeded().await else {
+        return;
+    };
+    let pool = db.pool(1).await;
+    let store = store(&pool).await;
+    let github = source("github");
+    let now = chrono::Utc::now();
+    let at = |secs: i64, lang: &str| {
+        let mut o = component("cart-service");
+        o.properties = json!({"language": lang}).as_object().unwrap().clone();
+        o.observed_at = Some(now + chrono::Duration::seconds(secs));
+        o
+    };
+    for o in [at(10, "rust"), at(5, "cobol")] {
+        let mut tx = store.write_as(&github).await.unwrap();
+        tx.ingest(None, &[o]).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    let frank = Viewer::new(r("user:frank")).unwrap();
+    let mut read = store.read(&frank).await.unwrap();
+    let cart = read
+        .get(&r("component:cart-service"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cart.properties["language"], "rust");
 }

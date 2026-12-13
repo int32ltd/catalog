@@ -1,14 +1,17 @@
-//! [`Feeder`] and [`Run`]: the run lifecycle with batching and retries.
+//! [`Feeder`] and [`Run`]: the run lifecycle with batching and retries, and
+//! [`ChangeSet`] for changes from events.
+
+use std::collections::BTreeMap;
 
 use catalog_client::pb::{self, RunMode, RunStatus};
 use catalog_client::{Client, TokenSource};
 use tonic::transport::Channel;
 
 use crate::FeedError;
-use crate::observation::Observation;
+use crate::observation::{Observation, Retraction};
 use crate::retry::RetryPolicy;
 
-/// Most observations the API accepts in one batch.
+/// Most observations and retractions the API accepts in one batch.
 const MAX_BATCH: usize = 1000;
 
 /// How a feeder batches and retries.
@@ -29,6 +32,69 @@ impl Default for FeederConfig {
             retry: RetryPolicy::default(),
         }
     }
+}
+
+/// Changes learned from events (a webhook, a delta query, a watch), applied
+/// together with [`Feeder::apply`].
+///
+/// Cursor updates are sent with the last batch, so the catalog never stores
+/// a position ahead of what was written: a feeder that crashes resumes from
+/// the last position whose changes were committed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChangeSet {
+    observations: Vec<pb::Observation>,
+    retractions: Vec<pb::Retraction>,
+    cursors: Vec<pb::Cursor>,
+}
+
+impl ChangeSet {
+    /// No changes yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A resource as the source has it now.
+    pub fn observe(mut self, o: Observation) -> Self {
+        self.observations.push(o.into_proto());
+        self
+    }
+
+    /// A resource the source no longer has.
+    pub fn retract(mut self, r: Retraction) -> Self {
+        self.retractions.push(r.into_proto());
+        self
+    }
+
+    /// The position in `stream` these changes bring the feeder to.
+    pub fn cursor(mut self, stream: impl Into<String>, value: impl Into<String>) -> Self {
+        self.cursors.push(pb::Cursor {
+            stream: stream.into(),
+            value: value.into(),
+            updated_at: None,
+        });
+        self
+    }
+
+    /// Forgets the position in `stream`, for example when the source no
+    /// longer accepts it. The next full scan re-establishes it.
+    pub fn clear_cursor(self, stream: impl Into<String>) -> Self {
+        self.cursor(stream, "")
+    }
+
+    /// Whether there is nothing to send.
+    pub fn is_empty(&self) -> bool {
+        self.observations.is_empty() && self.retractions.is_empty() && self.cursors.is_empty()
+    }
+}
+
+/// What [`Feeder::apply`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// Observations accepted (including ones ignored as older than what the
+    /// catalog has).
+    pub written: u64,
+    /// Retractions that removed something.
+    pub retracted: u64,
 }
 
 /// A connection to the catalog's ingestion API, as one source. The source
@@ -71,6 +137,10 @@ impl Feeder {
 
     /// Starts a full run: report everything; what isn't reported is marked
     /// stale when the run finishes.
+    ///
+    /// Only one full run per source runs at a time. If another replica's
+    /// is running, this fails with `ALREADY_EXISTS`
+    /// ([`FeedError::is_already_running`]): skip this scan.
     pub async fn full_run(&self) -> Result<Run, FeedError> {
         self.start(RunMode::Full).await
     }
@@ -81,8 +151,8 @@ impl Feeder {
     }
 
     async fn start(&self, mode: RunMode) -> Result<Run, FeedError> {
-        // A retry after a lost response may leave an extra, empty run
-        // running. It is harmless: runs only matter once finished.
+        // A retry after a lost response may leave an extra run running; the
+        // catalog fails it once it has been idle for the source's timeout.
         let id = self
             .config
             .retry
@@ -98,45 +168,82 @@ impl Feeder {
         })
     }
 
+    /// The source's stored cursors, by stream: where to resume each change
+    /// stream after a restart.
+    pub async fn cursors(&self) -> Result<BTreeMap<String, String>, FeedError> {
+        let cursors = self
+            .config
+            .retry
+            .run("GetCursors", |_| self.client.cursors())
+            .await?;
+        Ok(cursors.into_iter().map(|c| (c.stream, c.value)).collect())
+    }
+
+    /// Applies changes from events outside any run, in batches. Cursor
+    /// updates go with the last batch.
+    pub async fn apply(&self, changes: ChangeSet) -> Result<Applied, FeedError> {
+        if changes.is_empty() {
+            return Ok(Applied::default());
+        }
+        let size = self.config.batch_size;
+        let mut observations = changes.observations.into_iter().peekable();
+        let mut retractions = changes.retractions.into_iter().peekable();
+        let mut cursors = Some(changes.cursors);
+        let mut applied = Applied::default();
+        loop {
+            let mut batch = pb::IngestRequest {
+                observations: observations.by_ref().take(size).collect(),
+                ..Default::default()
+            };
+            let room = size - batch.observations.len();
+            batch.retractions = retractions.by_ref().take(room).collect();
+            let last = observations.peek().is_none() && retractions.peek().is_none();
+            if last {
+                batch.cursors = cursors.take().unwrap_or_default();
+            }
+            let r = self.send(batch).await?;
+            applied.written += u64::try_from(r.written).unwrap_or_default();
+            applied.retracted += u64::try_from(r.retracted).unwrap_or_default();
+            if last {
+                return Ok(applied);
+            }
+        }
+    }
+
     /// Writes observations outside any run, in batches: for changes pushed
-    /// by webhooks or change feeds.
+    /// by webhooks. Shorthand for [`apply`](Self::apply) without retractions
+    /// or cursors.
     pub async fn write(
         &self,
         observations: impl IntoIterator<Item = Observation>,
     ) -> Result<u64, FeedError> {
-        let mut written = 0;
-        let mut batch = Vec::with_capacity(self.config.batch_size);
-        for o in observations {
-            batch.push(o.into_proto());
-            if batch.len() == self.config.batch_size {
-                written += self.send(0, std::mem::take(&mut batch)).await?;
-            }
-        }
-        if !batch.is_empty() {
-            written += self.send(0, batch).await?;
-        }
-        Ok(written)
+        let changes = observations
+            .into_iter()
+            .fold(ChangeSet::new(), ChangeSet::observe);
+        Ok(self.apply(changes).await?.written)
     }
 
-    /// The source no longer sees `reference` (`kind:identifier`): it was
-    /// deleted there. `false` if the catalog already knew.
-    pub async fn retract(&self, reference: &str, reason: &str) -> Result<bool, FeedError> {
+    /// The source no longer has a resource: it was deleted there. `false` if
+    /// nothing changed (already gone, or older than the catalog's state).
+    pub async fn retract(&self, retraction: Retraction) -> Result<bool, FeedError> {
+        let r = retraction.into_proto();
         Ok(self
             .config
             .retry
-            .run("Retract", |_| self.client.retract(reference, reason))
+            .run("Retract", |_| {
+                self.client.retract(&r.r#ref, &r.reason, r.observed_at)
+            })
             .await?)
     }
 
     /// Sends one batch, retrying transient failures. Resending is safe:
-    /// every observation is an upsert.
-    async fn send(&self, run_id: i64, batch: Vec<pb::Observation>) -> Result<u64, FeedError> {
-        let written = self
+    /// every write is an upsert, and its timestamps make it order-safe.
+    async fn send(&self, batch: pb::IngestRequest) -> Result<pb::IngestResponse, FeedError> {
+        Ok(self
             .config
             .retry
-            .run("Ingest", |_| self.client.ingest(run_id, batch.clone()))
-            .await?;
-        Ok(u64::try_from(written).unwrap_or_default())
+            .run("Ingest", |_| self.client.ingest(batch.clone()))
+            .await?)
     }
 }
 
@@ -145,11 +252,16 @@ impl Feeder {
 pub struct RunSummary {
     /// The run's id in the catalog.
     pub run_id: i64,
-    /// Observations written.
+    /// Observations sent.
     pub written: u64,
     /// `Completed`, or `Held` if a full run saw much less than the last one
     /// and an operator has to look.
     pub status: RunStatus,
+    /// Distinct resources the run reported.
+    pub resources_seen: i32,
+    /// Observations that changed something. For a source that also sends
+    /// events, a full scan with many changes means events are being lost.
+    pub resources_changed: i32,
 }
 
 /// An ingestion run in progress. Feed it with [`observe`](Self::observe),
@@ -191,12 +303,20 @@ impl Run {
         if self.buffer.is_empty() {
             return Ok(());
         }
-        let batch = std::mem::replace(
+        let observations = std::mem::replace(
             &mut self.buffer,
             Vec::with_capacity(self.feeder.config.batch_size),
         );
-        let n = batch.len();
-        self.written += self.feeder.send(self.id, batch).await?;
+        let n = observations.len();
+        let r = self
+            .feeder
+            .send(pb::IngestRequest {
+                run_id: self.id,
+                observations,
+                ..Default::default()
+            })
+            .await?;
+        self.written += u64::try_from(r.written).unwrap_or_default();
         tracing::debug!(
             run = self.id,
             batch = n,
@@ -210,7 +330,7 @@ impl Run {
     pub async fn finish(mut self) -> Result<RunSummary, FeedError> {
         self.flush().await?;
         let (client, id) = (&self.feeder.client, self.id);
-        let status = self
+        let r = self
             .feeder
             .config
             .retry
@@ -228,12 +348,22 @@ impl Run {
             })
             .await?;
         self.open = false;
-        tracing::info!(run = id, written = self.written, ?status, "run finished");
-        Ok(RunSummary {
+        let summary = RunSummary {
             run_id: id,
             written: self.written,
-            status,
-        })
+            status: r.status(),
+            resources_seen: r.resources_seen,
+            resources_changed: r.resources_changed,
+        };
+        tracing::info!(
+            run = id,
+            written = summary.written,
+            seen = summary.resources_seen,
+            changed = summary.resources_changed,
+            status = ?summary.status,
+            "run finished"
+        );
+        Ok(summary)
     }
 
     /// Abandons the run: nothing is marked stale. Whatever was already
@@ -258,7 +388,7 @@ impl Drop for Run {
             tracing::warn!(
                 run = self.id,
                 unsent = self.buffer.len(),
-                "run dropped without finish or abort: it stays running in the catalog"
+                "run dropped without finish or abort: the catalog fails it once idle"
             );
         }
     }

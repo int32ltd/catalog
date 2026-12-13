@@ -1,4 +1,6 @@
-//! [`Observation`]: what a source says about one resource.
+//! [`Observation`] and [`Retraction`]: what a source says about one resource.
+
+use std::time::SystemTime;
 
 use catalog_client::json;
 use catalog_client::pb;
@@ -8,6 +10,12 @@ use catalog_client::pb;
 /// Only what is set is written: properties are a patch (set one to
 /// `null` to remove it), and each link name given replaces this source's
 /// targets for that name; names not given are left alone.
+///
+/// The observation is timestamped when it is created, which should be just
+/// after the feeder read the state from the source. The catalog ignores an
+/// observation older than what the source last said about the resource, so
+/// a late webhook can't overwrite a newer scan. Use
+/// [`observed_at`](Self::observed_at) when the source gives a better time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Observation(pb::Observation);
 
@@ -17,8 +25,15 @@ impl Observation {
         Self(pb::Observation {
             kind: kind.into(),
             identifier: identifier.into(),
+            observed_at: Some(SystemTime::now().into()),
             ..Default::default()
         })
+    }
+
+    /// When the state was read, or the source's own modification time.
+    pub fn observed_at(mut self, at: SystemTime) -> Self {
+        self.0.observed_at = Some(at.into());
+        self
     }
 
     /// The display title.
@@ -80,6 +95,40 @@ impl From<Observation> for pb::Observation {
     }
 }
 
+/// The source no longer has a resource. Like an observation, timestamped
+/// when created: create it once the source has confirmed the resource is
+/// gone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Retraction(pb::Retraction);
+
+impl Retraction {
+    /// A retraction of `reference` (`kind:identifier`).
+    pub fn new(reference: impl Into<String>) -> Self {
+        Self(pb::Retraction {
+            r#ref: reference.into(),
+            reason: String::new(),
+            observed_at: Some(SystemTime::now().into()),
+        })
+    }
+
+    /// Why, for the change log.
+    pub fn reason(mut self, reason: impl Into<String>) -> Self {
+        self.0.reason = reason.into();
+        self
+    }
+
+    /// When the source confirmed it was gone.
+    pub fn observed_at(mut self, at: SystemTime) -> Self {
+        self.0.observed_at = Some(at.into());
+        self
+    }
+
+    /// The wire form.
+    pub fn into_proto(self) -> pb::Retraction {
+        self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +144,7 @@ mod tests {
             .external_id("R_1");
         assert_eq!(o.reference(), "component:checkout-service");
         let p = o.into_proto();
+        assert!(p.observed_at.is_some(), "timestamped at creation");
         assert_eq!(p.title, "Checkout");
         assert_eq!(p.external_id, "R_1");
         assert_eq!(p.links["owner"].refs, ["team:payments"]);

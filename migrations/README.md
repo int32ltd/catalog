@@ -15,6 +15,7 @@ the design is in [`platform/docs/data-store`](https://github.com/int32ltd/platfo
 | `0006_serialize_membership_refresh.sql` | membership rebuilds run one at a time (concurrent privileged-link writes no longer collide) |
 | `0007_api_lookups.sql` | `api.who_owns_paths` (ownership paths as arrays) and `api.user_for_subject` (token subject to user) |
 | `0008_run_ownership.sql` | `catalog.claim_run` (a run belongs to the source that started it) and `catalog.fail_run` |
+| `0009_feeder_modes.sql` | ordering by `observedAt` (`source_retraction`), cursors (`source_cursor`), one running full run per source, idle runs failed, `resources_changed` |
 
 Rules:
 

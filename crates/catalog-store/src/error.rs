@@ -41,6 +41,8 @@ pub(crate) fn write(e: sqlx::Error) -> Error {
             Some("P0002") => return Error::NotFound(msg),
             // object_not_in_prerequisite_state: the run is no longer running.
             Some("55000") => return Error::FailedPrecondition(msg),
+            // object_in_use: a full run of the source is already running.
+            Some("55006") => return Error::AlreadyExists(msg),
             // raise_exception (unknown kind or source, a run finish_run can't
             // finish), check_violation (link rules), invalid input.
             Some("P0001" | "23514" | "23502" | "22P02" | "22023") => {
