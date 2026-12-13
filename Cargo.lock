@@ -186,16 +186,40 @@ version = "0.1.0"
 [[package]]
 name = "catalog-service"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "catalog-auth",
+ "catalog-core",
+ "catalog-proto",
+ "catalog-store",
+ "catalog-test-db",
+ "chrono",
+ "http",
+ "prost-types",
+ "serde_json",
+ "tokio",
+ "tonic",
+ "tracing",
+]
 
 [[package]]
 name = "catalog-store"
 version = "0.1.0"
 dependencies = [
  "catalog-core",
+ "catalog-test-db",
  "chrono",
  "serde_json",
  "sqlx",
  "tokio",
+]
+
+[[package]]
+name = "catalog-test-db"
+version = "0.1.0"
+dependencies = [
+ "catalog-store",
+ "sqlx",
 ]
 
 [[package]]

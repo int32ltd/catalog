@@ -1,1 +1,21 @@
-//! gRPC service implementations: protobuf to domain to store, and database errors to gRPC status codes.
+//! The gRPC services: authenticate, resolve the viewer, call the store, translate to and from protobuf.
+//!
+//! [`CatalogApi`] implements `catalog.v1.CatalogService`. Each call:
+//!
+//! 1. authenticates the request's headers with the configured
+//!    [`Authenticator`](catalog_auth::Authenticator);
+//! 2. matches the principal to a viewer (people only: sources write, they
+//!    don't read as users);
+//! 3. validates the request and applies the documented defaults;
+//! 4. runs the read in one viewer-scoped transaction;
+//! 5. converts the result to protobuf, or the error to a gRPC status.
+//!
+//! Transport (listeners, gRPC-Web, TLS) is the server's business, not this
+//! crate's.
+
+mod convert;
+mod read;
+mod status;
+
+pub use read::CatalogApi;
+pub use status::to_status;
