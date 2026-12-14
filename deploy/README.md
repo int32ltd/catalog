@@ -21,15 +21,27 @@ login belong to the gateway in front of it.
 - a ZITADEL client: the issuer and the audiences tokens are checked against;
 - the route `https://catalog.dev.test` → Service `catalog:8080`.
 
-[`local/`](./local) runs two Deployments from the one image: the server and
-the ZITADEL feeder. Neither gets a secret from Kubernetes or the
-environment; see [Secrets](#secrets).
+[`local/`](./local) runs six Deployments from the one image: the server and
+five feeders. None gets a secret from Kubernetes or the environment; see
+[Secrets](#secrets).
+
+| Feeder | Source | What it writes | How it stays current |
+|---|---|---|---|
+| `catalog-feeder-zitadel` | `zitadel` | users, identity groups, ZITADEL projects, OIDC clients | events poll (30 s), hourly scan |
+| `catalog-feeder-kubernetes` | `kubernetes` | the cluster, namespaces, workloads, services, service accounts, HTTP routes, certificates, external secrets, Postgres clusters | watches, hourly scan |
+| `catalog-feeder-registry` | `registry` | image repositories and images (revision, source repository) | scan every 5 minutes |
+| `catalog-feeder-github` | `github` | the `int32ltd` organisation's repositories | events poll (2 minutes), hourly scan |
+| `catalog-feeder-openbao` | `openbao` | secret paths and versions (never values), policies, Kubernetes auth roles | scan every 5 minutes |
+
+Together they link: hostname → route → service → workload → image → git
+repository, and workload → service account → OpenBao role → policy →
+secret. What each writes in detail: each feeder crate's documentation.
 
 First time, in this order:
 
 ```
 localenv apps apply .            # namespace, database and roles, OIDC client, route
-deploy/openbao/setup.sh          # OpenBao roles and policies, the feeder's ZITADEL account,
+deploy/openbao/setup.sh          # OpenBao roles and policies, the feeders' ZITADEL accounts,
                                  # the UI's sign-in client, the session key
 localenv apps image .            # build and push the image
 localenv apps deploy .           # deploy/local, pinned to the pushed digest
@@ -39,6 +51,7 @@ localenv apps deploy .           # deploy/local, pinned to the pushed digest
 kubectl -n postgres exec -i \
   "$(kubectl -n postgres get pod -l cnpg.io/cluster=postgres,cnpg.io/instanceRole=primary -o name)" \
   -c postgres -- psql -X -q -v ON_ERROR_STOP=1 -d catalog < deploy/bootstrap/zitadel.sql
+# … and the same with deploy/bootstrap/platform.sql: the other feeders' kinds and sources.
 ```
 
 `setup.sh` needs the localenv repository (`LOCALENV_DIR`, default
@@ -46,8 +59,8 @@ kubectl -n postgres exec -i \
 Both stay in the script's shell. It is safe to re-run; what it does is listed
 at its top.
 
-The feeder may restart a few times until the bootstrap is done, because the
-catalog refuses writes from an unknown source. Then:
+The feeders may restart a few times until the bootstrap is done, because
+the catalog refuses writes from an unknown source. Then:
 
 ```
 localenv apps logs catalog       # or: kubectl -n catalog logs deploy/catalog-feeder-zitadel
@@ -110,7 +123,9 @@ into memory at start-up (why: [decisions](../docs/decisions.md#secrets-come-from
 | Workload | ServiceAccount (ns `catalog`) | OpenBao role and policy | Reads (KV v2 mount `secret/`) |
 |---|---|---|---|
 | server | `catalog` | `catalog` | `postgres/apps/catalog` (`uri`), `zitadel/apps/catalog` (`issuer`, `project_id`, `client_id`), `catalog/server` (`source_clients`, `session_key`), `catalog/ui-oidc` (`client_id`, `client_secret`) |
-| ZITADEL feeder | `catalog-feeder-zitadel` | `catalog-feeder-zitadel` | `catalog/feeders/zitadel` (`client_id`, `client_secret`, `catalog_project_id`) |
+| each feeder | `catalog-feeder-<name>` | `catalog-feeder-<name>` | `catalog/feeders/<name>` (`client_id`, `client_secret`, `catalog_project_id`; the GitHub feeder's may add `github_token`) |
+| registry feeder | | | also `registry/robots/pull` (`username`, `password`: the registry's read-only robot) |
+| OpenBao feeder | | | also list and read `secret/metadata/*`, `sys/policies/acl/*`, `auth/kubernetes/role/*`: metadata, never values |
 
 `postgres/apps/catalog` and `zitadel/apps/catalog` are written by
 `localenv apps apply`; the others by `deploy/openbao/setup.sh`.
@@ -136,9 +151,15 @@ bao write auth/kubernetes/role/catalog-feeder-zitadel \
   audience=openbao token_policies=catalog-feeder-zitadel token_ttl=10m token_max_ttl=10m
 ```
 
-In ZITADEL, the feeder is service account `catalog-feeder-zitadel` with JWT
-access tokens and instance role `IAM_OWNER_VIEWER` (read-only: users,
-project grants, events). Its client secret goes from ZITADEL's answer into
+In ZITADEL, each feeder is a service account `catalog-feeder-<name>` with
+JWT access tokens; its token's subject tells the catalog which source it
+writes as (`source_clients`). Only `catalog-feeder-zitadel` has a role:
+the instance's `IAM_OWNER_VIEWER` (read-only: users, project grants,
+projects, events).
+
+The Kubernetes feeder also reads the Kubernetes API, with its
+ServiceAccount's own token and ClusterRole `catalog-feeder-kubernetes`
+(get, list and watch on the kinds it records; not Secrets). Its client secret goes from ZITADEL's answer into
 OpenBao on stdin, so it is never shown.
 
 The UI signs in with ZITADEL web application `catalog-ui` in the catalog's
@@ -148,7 +169,7 @@ Its secret reaches OpenBao the same way. The session key is
 `openssl rand -hex 32`, piped into OpenBao and created once: replacing it
 signs everyone out.
 
-**Rotating the feeder's secret:** `deploy/openbao/setup.sh --rotate`.
+**Rotating the feeders' secrets:** `deploy/openbao/setup.sh --rotate`.
 ZITADEL revokes the old secret at once. The feeder keeps its current access
 token until it expires, then is refused, re-reads OpenBao and carries on: no
 restart.

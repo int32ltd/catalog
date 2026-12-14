@@ -236,6 +236,7 @@ dependencies = [
  "axum",
  "bytes",
  "catalog-client",
+ "catalog-openbao",
  "catalog-server",
  "catalog-test-db",
  "hex",
@@ -243,6 +244,63 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tokio",
+ "tonic",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "catalog-feeder-github"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "catalog-client",
+ "catalog-feeder",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tonic",
+ "tracing",
+]
+
+[[package]]
+name = "catalog-feeder-kubernetes"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "catalog-client",
+ "catalog-feeder",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tonic",
+ "tracing",
+]
+
+[[package]]
+name = "catalog-feeder-openbao"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "catalog-client",
+ "catalog-feeder",
+ "catalog-openbao",
+ "serde_json",
+ "tokio",
+ "tonic",
+ "tracing",
+]
+
+[[package]]
+name = "catalog-feeder-registry"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "catalog-client",
+ "catalog-feeder",
+ "reqwest",
+ "serde_json",
  "tokio",
  "tonic",
  "tracing",

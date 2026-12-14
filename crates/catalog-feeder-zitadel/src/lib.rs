@@ -1,4 +1,4 @@
-//! Feeds ZITADEL users and project role grants into the catalog: an events
+//! Feeds ZITADEL users, project role grants, projects and clients into the catalog: an events
 //! poll for speed, a full scan as the safety net.
 //!
 //! What it writes, as the catalog source `zitadel`:
@@ -10,6 +10,10 @@
 //! - **`identity_group:<project id>:<role>`** for every granted project role,
 //!   with the active users holding it as `members`: the same strings as the
 //!   `groups` claim in ZITADEL tokens, so a team can be `backedBy` one.
+//! - **`zitadel_project:<id>`** for every project, linked to the groups of
+//!   its granted roles, and **`oidc_client:<client id>`** for each of its
+//!   applications, linked to the project. Best effort: if the service
+//!   account may not read projects, users and groups are still fed.
 //!
 //! How it keeps them current: it polls ZITADEL's events for users and user
 //! grants, and when anything changed, re-reads users and grants and writes

@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 catalog-client = { workspace = true, features = ["transport"] }
-catalog-feeder.workspace = true
+catalog-feeder = { workspace = true, features = ["service"] }
 catalog-openbao.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 reqwest.workspace = true

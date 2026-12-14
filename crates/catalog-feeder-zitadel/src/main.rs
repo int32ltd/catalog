@@ -5,10 +5,9 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use catalog_feeder::{Feeder, Runtime};
-use catalog_feeder_zitadel::credentials::token_endpoint;
+use catalog_feeder::Runtime;
+use catalog_feeder::service::{Settings, init_logging, shutdown_signal};
 use catalog_feeder_zitadel::{Config, OpenBaoCredentials, Zitadel, ZitadelSource};
-use catalog_openbao::OpenBao;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -30,41 +29,28 @@ async fn main() -> ExitCode {
 }
 
 async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    let mut bao = OpenBao::kubernetes(&config.openbao_addr, &config.openbao_role);
-    if let Some(path) = &config.openbao_jwt_path {
-        bao = bao.with_jwt_path(path);
-    }
-    let bao = Arc::new(bao);
-    let token_url = token_endpoint(&config.issuer).await?;
-    let project_id = match &config.catalog_project_id {
-        Some(id) => id.clone(),
-        None => bao
-            .read(&config.openbao_credentials_path)
-            .await?
-            .get("catalog_project_id")
-            .map(|v| v.expose().to_owned())
-            .ok_or_else(|| {
-                format!(
-                    "set CATALOG_PROJECT_ID, or key catalog_project_id in OpenBao secret/{}",
-                    config.openbao_credentials_path
-                )
-            })?,
+    let settings = Settings {
+        name: "zitadel".into(),
+        catalog_url: config.catalog_url.clone(),
+        issuer: config.issuer.clone(),
+        catalog_project_id: config.catalog_project_id.clone(),
+        openbao_addr: config.openbao_addr.clone(),
+        openbao_role: config.openbao_role.clone(),
+        openbao_credentials_path: config.openbao_credentials_path.clone(),
+        openbao_jwt_path: config.openbao_jwt_path.clone(),
+        scan_interval: config.scan_interval,
+        poll_interval: config.poll_interval,
+        json_logs: config.json_logs,
     };
-    let credentials = |scope: String| {
-        OpenBaoCredentials::new(
-            bao.clone(),
-            &config.openbao_credentials_path,
-            &token_url,
-            scope,
-        )
-    };
-    let catalog_tokens = credentials(Config::catalog_scope(&project_id));
-    let zitadel_tokens = credentials(Config::zitadel_scope());
-    // Fail at start-up on a wrong role, policy or path.
-    catalog_tokens.load().await?;
+    let started = settings.start().await?;
+    // The same service account reads ZITADEL's API, with another audience.
+    let zitadel_tokens = OpenBaoCredentials::new(
+        started.bao.clone(),
+        &config.openbao_credentials_path,
+        &started.token_url,
+        Config::zitadel_scope(),
+    );
     zitadel_tokens.load().await?;
-
-    let feeder = Feeder::connect(config.catalog_url.clone(), catalog_tokens).await?;
     let source = Arc::new(ZitadelSource::new(Zitadel::new(
         &config.issuer,
         zitadel_tokens,
@@ -76,39 +62,10 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         poll_secs = config.poll_interval.as_secs(),
         "feeding ZITADEL into the catalog"
     );
-    Runtime::new(feeder)
+    Runtime::new(started.feeder)
         .scan_every(config.scan_interval, source.clone())
         .poll_every(config.poll_interval, source)
         .run(shutdown_signal())
         .await;
     Ok(())
-}
-
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let term = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut s) => {
-                s.recv().await;
-            }
-            Err(_) => std::future::pending().await,
-        }
-    };
-    #[cfg(not(unix))]
-    let term = std::future::pending::<()>();
-    tokio::select! { () = ctrl_c => {}, () = term => {} }
-}
-
-fn init_logging(json: bool) {
-    use tracing_subscriber::EnvFilter;
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let fmt = tracing_subscriber::fmt().with_env_filter(filter);
-    if json {
-        fmt.json().init();
-    } else {
-        fmt.init();
-    }
 }

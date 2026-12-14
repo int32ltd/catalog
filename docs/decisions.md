@@ -148,7 +148,7 @@ catalog-server ─► catalog-service ─► catalog-auth ─┐
                          └──────────► catalog-proto │
 catalog-feeder ─► catalog-client ──► catalog-proto  │
                          └──────────────────────────┘
-catalog-feeder-zitadel ─► catalog-feeder, catalog-openbao
+catalog-feeder-{zitadel,kubernetes,registry,github,openbao} ─► catalog-feeder (service), catalog-openbao
 catalog-server ─► catalog-openbao
 catalog-ui ─► catalog-proto (no tonic)   embedded by catalog-server --features ui
 ```
@@ -256,6 +256,24 @@ So webhooks can't replace the poll. The plan, when latency matters:
 
 The receiver must ignore changes it causes itself if it ever writes back to
 ZITADEL: nothing filters them.
+
+## Platform feeders: plain HTTP, and watches as long polls
+
+The Kubernetes, registry, GitHub and OpenBao feeders call their APIs with
+`reqwest` and `serde_json`, not client libraries (`kube`, `octocrab`,
+`oci-client`): each needs a handful of read calls, and a client library
+would add more crates than the feeder has lines.
+
+A Kubernetes watch runs as a `Poller` whose poll holds the watch open until
+changes arrive (or 50 seconds pass) and returns them with the new
+`resourceVersion` as the cursor; `410 Gone` asks for a full scan, as the
+feeder modes describe. The runtime needed no new mode for it. Services'
+`selects` links come from a cache of the listed workloads, so a fresh
+process scans before it watches.
+
+Shared feeder plumbing (settings, OpenBao credentials, logging, shutdown)
+is `catalog_feeder::service`, behind the `service` feature, so a feeder
+binary is its source plus a short `main`.
 
 ## Open
 

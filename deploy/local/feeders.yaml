@@ -1,0 +1,245 @@
+# The Kubernetes feeder: this cluster's namespaces, workloads, services, routes,
+# certificates, external secrets and Postgres clusters, kept current by watches.
+# It reads the API with its ServiceAccount's token (ClusterRole
+# catalog-feeder-kubernetes: read-only, no Secrets).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-feeder-kubernetes
+  labels: {app: catalog-feeder-kubernetes}
+spec:
+  # One at a time: the catalog allows one full run per source anyway.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: catalog-feeder-kubernetes}
+  template:
+    metadata:
+      labels: {app: catalog-feeder-kubernetes}
+    spec:
+      serviceAccountName: catalog-feeder-kubernetes
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: feeder
+          image: catalog
+          command: [/usr/local/bin/catalog-feeder-kubernetes]
+          env:
+            - name: CATALOG_URL
+              value: http://catalog.catalog.svc:8080
+            - name: ZITADEL_ISSUER
+              value: https://auth.dev.test
+            - name: OPENBAO_ADDR
+              value: http://openbao.openbao.svc:8200
+            - name: LOG_FORMAT
+              value: json
+            - name: CLUSTER_NAME
+              value: kind-kind
+            # Trust *.dev.test (ZITADEL).
+            - name: SSL_CERT_FILE
+              value: /etc/dev-test-ca/ca.crt
+          volumeMounts:
+            - {name: dev-test-ca, mountPath: /etc/dev-test-ca, readOnly: true}
+            - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: dev-test-ca
+          configMap: {name: dev-test-ca}
+        - name: openbao-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: openbao, expirationSeconds: 600, path: token}
+---
+# The registry feeder: repositories and images in registry.dev.test, read
+# with the pull robot's credentials (OpenBao secret/registry/robots/pull).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-feeder-registry
+  labels: {app: catalog-feeder-registry}
+spec:
+  # One at a time: the catalog allows one full run per source anyway.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: catalog-feeder-registry}
+  template:
+    metadata:
+      labels: {app: catalog-feeder-registry}
+    spec:
+      serviceAccountName: catalog-feeder-registry
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: feeder
+          image: catalog
+          command: [/usr/local/bin/catalog-feeder-registry]
+          env:
+            - name: CATALOG_URL
+              value: http://catalog.catalog.svc:8080
+            - name: ZITADEL_ISSUER
+              value: https://auth.dev.test
+            - name: OPENBAO_ADDR
+              value: http://openbao.openbao.svc:8200
+            - name: LOG_FORMAT
+              value: json
+            - name: REGISTRY_URL
+              value: http://zot.registry.svc:5000
+            - name: REGISTRY_HOST
+              value: registry.dev.test
+            # Trust *.dev.test (ZITADEL).
+            - name: SSL_CERT_FILE
+              value: /etc/dev-test-ca/ca.crt
+          volumeMounts:
+            - {name: dev-test-ca, mountPath: /etc/dev-test-ca, readOnly: true}
+            - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: dev-test-ca
+          configMap: {name: dev-test-ca}
+        - name: openbao-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: openbao, expirationSeconds: 600, path: token}
+---
+# The GitHub feeder: the int32ltd organisation's repositories. Public
+# repositories need no token; key github_token in its OpenBao credentials adds one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-feeder-github
+  labels: {app: catalog-feeder-github}
+spec:
+  # One at a time: the catalog allows one full run per source anyway.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: catalog-feeder-github}
+  template:
+    metadata:
+      labels: {app: catalog-feeder-github}
+    spec:
+      serviceAccountName: catalog-feeder-github
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: feeder
+          image: catalog
+          command: [/usr/local/bin/catalog-feeder-github]
+          env:
+            - name: CATALOG_URL
+              value: http://catalog.catalog.svc:8080
+            - name: ZITADEL_ISSUER
+              value: https://auth.dev.test
+            - name: OPENBAO_ADDR
+              value: http://openbao.openbao.svc:8200
+            - name: LOG_FORMAT
+              value: json
+            - name: GITHUB_ORG
+              value: int32ltd
+            # Public CAs (api.github.com) and *.dev.test (ZITADEL), both.
+            - name: SSL_CERT_FILE
+              value: /etc/ssl/certs/ca-certificates.crt
+            - name: SSL_CERT_DIR
+              value: /etc/dev-test-ca
+          volumeMounts:
+            - {name: dev-test-ca, mountPath: /etc/dev-test-ca, readOnly: true}
+            - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: dev-test-ca
+          configMap: {name: dev-test-ca}
+        - name: openbao-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: openbao, expirationSeconds: 600, path: token}
+---
+# The OpenBao feeder: secret paths and versions (never values), policies and
+# Kubernetes auth roles. Its policy allows list and metadata reads only.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-feeder-openbao
+  labels: {app: catalog-feeder-openbao}
+spec:
+  # One at a time: the catalog allows one full run per source anyway.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: catalog-feeder-openbao}
+  template:
+    metadata:
+      labels: {app: catalog-feeder-openbao}
+    spec:
+      serviceAccountName: catalog-feeder-openbao
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: feeder
+          image: catalog
+          command: [/usr/local/bin/catalog-feeder-openbao]
+          env:
+            - name: CATALOG_URL
+              value: http://catalog.catalog.svc:8080
+            - name: ZITADEL_ISSUER
+              value: https://auth.dev.test
+            - name: OPENBAO_ADDR
+              value: http://openbao.openbao.svc:8200
+            - name: LOG_FORMAT
+              value: json
+            - name: CLUSTER_NAME
+              value: kind-kind
+            # Trust *.dev.test (ZITADEL).
+            - name: SSL_CERT_FILE
+              value: /etc/dev-test-ca/ca.crt
+          volumeMounts:
+            - {name: dev-test-ca, mountPath: /etc/dev-test-ca, readOnly: true}
+            - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: dev-test-ca
+          configMap: {name: dev-test-ca}
+        - name: openbao-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: openbao, expirationSeconds: 600, path: token}

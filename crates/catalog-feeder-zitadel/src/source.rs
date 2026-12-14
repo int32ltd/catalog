@@ -7,7 +7,7 @@ use catalog_feeder::{ChangeSet, FeedError, Observation, Poll, Poller, Retraction
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::api::{Authorization, User, Zitadel};
+use crate::api::{Authorization, ProjectInfo, User, Zitadel};
 
 /// The stream the poller's cursor is stored under.
 pub const STREAM: &str = "events";
@@ -125,6 +125,64 @@ pub fn groups(users: &[User], authorizations: &[Authorization]) -> BTreeMap<Stri
         .collect()
 }
 
+/// `zitadel_project:<id>`, linked to the groups of its roles that are
+/// granted (`granted`: every `identity_group` identifier written).
+pub fn project(p: &ProjectInfo, granted: &BTreeSet<String>) -> Observation {
+    let groups: Vec<String> = p
+        .roles
+        .iter()
+        .map(|r| group_id(&p.id, r))
+        .filter(|g| granted.contains(g))
+        .map(|g| format!("identity_group:{g}"))
+        .collect();
+    Observation::new("zitadel_project", &p.id)
+        .title(&p.name)
+        .property("organisation", p.org.as_str())
+        .property("state", p.state.as_str())
+        .property("roles", p.roles.clone())
+        .link("groups", groups)
+}
+
+/// `oidc_client:<client id>` for each application of `p` that has one.
+pub fn clients(p: &ProjectInfo) -> Vec<Observation> {
+    p.apps
+        .iter()
+        .filter_map(|a| {
+            let (config, kind) = if a["oidcConfig"].is_object() {
+                (&a["oidcConfig"], "oidc")
+            } else if a["apiConfig"].is_object() {
+                (&a["apiConfig"], "api")
+            } else {
+                return None;
+            };
+            let client_id = config["clientId"].as_str()?;
+            let list = |k: &str| -> Vec<String> {
+                config[k]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            };
+            let s = |k: &str| config[k].as_str().unwrap_or_default().to_owned();
+            Some(
+                Observation::new("oidc_client", client_id)
+                    .title(a["name"].as_str().unwrap_or(client_id))
+                    .external_id(a["id"].as_str().unwrap_or_default())
+                    .property("protocol", kind)
+                    .property("state", a["state"].as_str().unwrap_or_default())
+                    .property("appType", s("appType"))
+                    .property("authMethod", s("authMethodType"))
+                    .property("accessTokenType", s("accessTokenType"))
+                    .property("grantTypes", list("grantTypes"))
+                    .property("redirectUris", list("redirectUris"))
+                    .property("postLogoutRedirectUris", list("postLogoutRedirectUris"))
+                    .link("project", [format!("zitadel_project:{}", p.id)]),
+            )
+        })
+        .collect()
+}
+
 /// ZITADEL as a [`Scanner`] and [`Poller`] for the feeder runtime.
 #[derive(Debug, Clone)]
 pub struct ZitadelSource {
@@ -135,6 +193,21 @@ impl ZitadelSource {
     /// The source over `api`.
     pub fn new(api: Zitadel) -> Self {
         Self { api }
+    }
+
+    /// Projects and their clients. Best effort: if the service account may
+    /// not read them, users and groups are still fed.
+    async fn projects(&self, granted: &BTreeSet<String>) -> Vec<Observation> {
+        match self.api.projects().await {
+            Ok(projects) => projects
+                .iter()
+                .flat_map(|p| std::iter::once(project(p, granted)).chain(clients(p)))
+                .collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not read ZITADEL projects; skipping them");
+                Vec::new()
+            }
+        }
     }
 
     async fn read(&self) -> Result<(Vec<User>, Vec<Authorization>), FeedError> {
@@ -155,9 +228,12 @@ impl Scanner for ZitadelSource {
             run.observe(user(u)).await?;
         }
         let groups = groups(&users, &authorizations);
-        let ids = groups.keys().cloned().collect();
+        let ids: BTreeSet<String> = groups.keys().cloned().collect();
         for (_, g) in groups {
             run.observe(g).await?;
+        }
+        for o in self.projects(&ids).await {
+            run.observe(o).await?;
         }
         let cursor = Cursor {
             from: started,
@@ -215,6 +291,11 @@ impl Poller for ZitadelSource {
         for (_, g) in groups {
             changes = changes.observe(g);
         }
+        if events.iter().any(|e| e.aggregate_type == "project") {
+            for o in self.projects(&ids).await {
+                changes = changes.observe(o);
+            }
+        }
         for gone in cursor.groups.difference(&ids) {
             changes = changes.retract(
                 Retraction::new(format!("identity_group:{gone}"))
@@ -262,6 +343,34 @@ mod tests {
             },
             roles: roles.iter().map(|r| Role { key: (*r).into() }).collect(),
         }
+    }
+
+    #[test]
+    fn projects_link_granted_groups_and_clients_link_projects() {
+        let p = ProjectInfo {
+            id: "300".into(),
+            name: "catalog".into(),
+            state: "PROJECT_STATE_ACTIVE".into(),
+            org: "dev".into(),
+            roles: vec!["admin".into(), "reader".into()],
+            apps: vec![
+                serde_json::json!({"id": "a1", "name": "catalog-ui", "state": "APP_STATE_ACTIVE",
+                "oidcConfig": {"clientId": "c1", "appType": "OIDC_APP_TYPE_WEB",
+                               "redirectUris": ["https://catalog.dev.test/auth/callback"]}}),
+                serde_json::json!({"id": "a2", "name": "saml"}),
+            ],
+        };
+        let granted: BTreeSet<String> = [group_id("300", "admin")].into();
+        let o = project(&p, &granted).into_proto();
+        assert_eq!(o.links["groups"].refs, ["identity_group:300:admin"]);
+        let c = clients(&p);
+        assert_eq!(c.len(), 1);
+        let c = c[0].clone().into_proto();
+        assert_eq!(
+            (c.kind.as_str(), c.identifier.as_str()),
+            ("oidc_client", "c1")
+        );
+        assert_eq!(c.links["project"].refs, ["zitadel_project:300"]);
     }
 
     #[test]
