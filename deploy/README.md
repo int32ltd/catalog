@@ -30,7 +30,7 @@ five feeders. None gets a secret from Kubernetes or the environment; see
 | `catalog-feeder-zitadel` | `zitadel` | users, identity groups, ZITADEL projects, OIDC clients | events poll (30 s), hourly scan |
 | `catalog-feeder-kubernetes` | `kubernetes` | the cluster, namespaces, workloads, services, service accounts, HTTP routes, certificates, external secrets, Postgres clusters | watches, hourly scan |
 | `catalog-feeder-registry` | `registry` | image repositories and images (revision, source repository) | scan every 5 minutes |
-| `catalog-feeder-github` | `github` | the `int32ltd` organisation's repositories | events poll (2 minutes), hourly scan |
+| `catalog-feeder-github` | `github` | `int32ltd`'s repositories (an organisation's or a person's) | events poll (2 minutes), hourly scan |
 | `catalog-feeder-openbao` | `openbao` | secret paths and versions (never values), policies, Kubernetes auth roles | scan every 5 minutes |
 
 Together they link: hostname → route → service → workload → image → git

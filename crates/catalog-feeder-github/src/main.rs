@@ -1,5 +1,5 @@
-//! `catalog-feeder-github`: a GitHub organisation's repositories into the
-//! catalog.
+//! `catalog-feeder-github`: a GitHub organisation's or person's repositories
+//! into the catalog.
 //!
 //! Settings: those of every feeder ([`catalog_feeder::service::Settings`];
 //! events are polled every 120 s by default, to stay within GitHub's limit
@@ -7,7 +7,7 @@
 //!
 //! | Variable | Default | Meaning |
 //! |---|---|---|
-//! | `GITHUB_ORG` | required | the organisation |
+//! | `GITHUB_OWNER` | required | the organisation or person whose repositories to feed (`GITHUB_ORG` also works) |
 //! | `GITHUB_API` | `https://api.github.com` | the API |
 //!
 //! A token, if any, is key `github_token` of the feeder's OpenBao
@@ -44,7 +44,9 @@ async fn run(
     settings: Settings,
     var: &impl Fn(&str) -> Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let org = var("GITHUB_ORG").ok_or("GITHUB_ORG is required")?;
+    let org = var("GITHUB_OWNER")
+        .or_else(|| var("GITHUB_ORG"))
+        .ok_or("GITHUB_OWNER is required")?;
     let api = var("GITHUB_API").unwrap_or_else(|| "https://api.github.com".into());
     let started = settings.start().await?;
     let token = started

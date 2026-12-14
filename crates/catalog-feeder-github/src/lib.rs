@@ -1,12 +1,12 @@
-//! Feeds a GitHub organisation's repositories into the catalog, as the
-//! source `github`.
+//! Feeds a GitHub organisation's or person's repositories into the
+//! catalog, as the source `github`.
 //!
 //! It writes `git_repository:github.com/<owner>/<name>` (lowercased), with
 //! description, visibility, default branch, language, topics, whether it is
 //! archived, when it was last pushed, and its URL. Images built from a
 //! repository link to it from the registry's side (`sourceRepository`).
 //!
-//! How it stays current: the organisation's events are polled (with an ETag,
+//! How it stays current: the owner's (public) events are polled (with an ETag,
 //! so an unchanged answer costs nothing), and a repository an event mentions
 //! is read again: written if it exists, retracted if GitHub says it is gone.
 //! An hourly full scan is the safety net. Without a token it reads public
