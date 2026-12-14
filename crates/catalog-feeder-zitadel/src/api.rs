@@ -273,7 +273,7 @@ impl Zitadel {
                 json!({
                     "limit": limit,
                     "asc": true,
-                    "aggregateTypes": ["user", "usergrant"],
+                    "aggregateTypes": ["user", "usergrant", "project"],
                     "from": from.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
                 }),
                 false,
@@ -300,6 +300,114 @@ impl Zitadel {
             })
             .collect()
     }
+}
+
+impl Zitadel {
+    async fn post_in_org(
+        &self,
+        path: &str,
+        org: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, Status> {
+        let mut req = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .header("x-zitadel-orgid", org)
+            .json(&body);
+        if let Some(token) = self.tokens.token().await? {
+            req = req.bearer_auth(token);
+        }
+        let resp = req.send().await.map_err(|e| unavailable(path, e))?;
+        let status = resp.status();
+        if status.is_success() {
+            return resp.json().await.map_err(|e| unavailable(path, e));
+        }
+        let detail: String = resp
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(300)
+            .collect();
+        Err(match status.as_u16() {
+            401 => Status::unauthenticated(format!("zitadel {path}: {detail}")),
+            403 => Status::permission_denied(format!("zitadel {path}: {detail}")),
+            429 | 500.. => unavailable(path, format!("{status}: {detail}")),
+            _ => Status::failed_precondition(format!("zitadel {path}: {status}: {detail}")),
+        })
+    }
+
+    /// Every project in the instance, with its organisation, roles and
+    /// applications (management API v1, one organisation at a time).
+    pub async fn projects(&self) -> Result<Vec<ProjectInfo>, Status> {
+        let orgs = self
+            .post(
+                "/admin/v1/orgs/_search",
+                json!({"query": {"limit": PAGE}}),
+                false,
+            )
+            .await?;
+        let mut out = Vec::new();
+        for org in orgs["result"].as_array().into_iter().flatten() {
+            let org_id = org["id"].as_str().unwrap_or_default();
+            let org_name = org["name"].as_str().unwrap_or_default();
+            let projects = self
+                .post_in_org(
+                    "/management/v1/projects/_search",
+                    org_id,
+                    json!({"query": {"limit": PAGE}}),
+                )
+                .await?;
+            for p in projects["result"].as_array().into_iter().flatten() {
+                let id = p["id"].as_str().unwrap_or_default().to_owned();
+                let apps = self
+                    .post_in_org(
+                        &format!("/management/v1/projects/{id}/apps/_search"),
+                        org_id,
+                        json!({"query": {"limit": PAGE}}),
+                    )
+                    .await?;
+                let roles = self
+                    .post_in_org(
+                        &format!("/management/v1/projects/{id}/roles/_search"),
+                        org_id,
+                        json!({"query": {"limit": PAGE}}),
+                    )
+                    .await?;
+                out.push(ProjectInfo {
+                    id,
+                    name: p["name"].as_str().unwrap_or_default().to_owned(),
+                    state: p["state"].as_str().unwrap_or_default().to_owned(),
+                    org: org_name.to_owned(),
+                    roles: roles["result"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|r| r["key"].as_str().map(str::to_owned))
+                        .collect(),
+                    apps: apps["result"].as_array().cloned().unwrap_or_default(),
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// A project, with what the feeder records about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectInfo {
+    /// The project id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// `PROJECT_STATE_ACTIVE`, …
+    pub state: String,
+    /// The name of the organisation it belongs to.
+    pub org: String,
+    /// Its role keys.
+    pub roles: Vec<String>,
+    /// Its applications, as the management API returns them.
+    pub apps: Vec<serde_json::Value>,
 }
 
 /// A protobuf JSON uint64: a string, or a number.

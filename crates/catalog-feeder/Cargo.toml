@@ -11,8 +11,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What feeder binaries share: settings, OpenBao credentials, logging.
+service = ["dep:catalog-openbao", "dep:reqwest", "dep:tracing-subscriber", "tokio/signal"]
+
 [dependencies]
 async-trait.workspace = true
+catalog-openbao = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
 aws-lc-rs.workspace = true
 axum.workspace = true
 bytes.workspace = true
@@ -25,6 +32,7 @@ tonic.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+axum = { workspace = true, features = ["json"] }
 reqwest.workspace = true
 serde.workspace = true
 catalog-server.workspace = true

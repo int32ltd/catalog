@@ -68,6 +68,8 @@ mod observation;
 mod retry;
 mod run;
 mod runtime;
+#[cfg(feature = "service")]
+pub mod service;
 pub mod webhook;
 
 pub use catalog_client::{Client, ClientCredentials, NoToken, StaticToken, TokenSource};

@@ -159,6 +159,65 @@ impl OpenBao {
         }
     }
 
+    /// `GET /v1/<api_path>` as JSON: any read the role's policy allows,
+    /// such as `sys/policies/acl/catalog` or `secret/metadata/catalog`.
+    /// `Ok(None)` when there is nothing at that path.
+    pub async fn get(&self, api_path: &str) -> Result<Option<Value>, Error> {
+        self.call(reqwest::Method::GET, api_path).await
+    }
+
+    /// The keys under `api_path` (`LIST /v1/<api_path>`): names, with a
+    /// trailing `/` for folders. Empty when there is nothing there.
+    pub async fn list(&self, api_path: &str) -> Result<Vec<String>, Error> {
+        let method =
+            reqwest::Method::from_bytes(b"LIST").map_err(|e| Error::Other(e.to_string()))?;
+        Ok(self
+            .call(method, api_path)
+            .await?
+            .and_then(|v| {
+                v["data"]["keys"].as_array().map(|keys| {
+                    keys.iter()
+                        .filter_map(|k| k.as_str().map(str::to_owned))
+                        .collect()
+                })
+            })
+            .unwrap_or_default())
+    }
+
+    async fn call(&self, method: reqwest::Method, api_path: &str) -> Result<Option<Value>, Error> {
+        let api_path = api_path.trim_matches('/');
+        let url = format!("{}/v1/{api_path}", self.addr);
+        let mut fresh = false;
+        loop {
+            let token = self.token(fresh).await?;
+            let resp = self
+                .http
+                .request(method.clone(), &url)
+                .header("X-Vault-Token", token.expose())
+                .send()
+                .await
+                .map_err(|e| Error::Unavailable(e.to_string()))?;
+            match resp.status().as_u16() {
+                200 => {
+                    return resp
+                        .json()
+                        .await
+                        .map(Some)
+                        .map_err(|e| Error::Other(e.to_string()));
+                }
+                204 | 404 => return Ok(None),
+                403 if !fresh => fresh = true,
+                403 => {
+                    return Err(Error::Denied(format!(
+                        "role {} may not {method} {api_path}: check the policy",
+                        self.role
+                    )));
+                }
+                s => return Err(Error::Unavailable(format!("{api_path}: HTTP {s}"))),
+            }
+        }
+    }
+
     /// An OpenBao token: the cached one until 80% of its lease has passed,
     /// or a new login.
     async fn token(&self, force: bool) -> Result<Secret, Error> {
