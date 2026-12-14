@@ -122,7 +122,7 @@ spec:
             sources:
               - serviceAccountToken: {audience: openbao, expirationSeconds: 600, path: token}
 ---
-# The GitHub feeder: the int32ltd organisation's repositories. Public
+# The GitHub feeder: int32ltd's repositories (a person's account; organisations work too). Public
 # repositories need no token; key github_token in its OpenBao credentials adds one.
 apiVersion: apps/v1
 kind: Deployment
@@ -159,7 +159,7 @@ spec:
               value: http://openbao.openbao.svc:8200
             - name: LOG_FORMAT
               value: json
-            - name: GITHUB_ORG
+            - name: GITHUB_OWNER
               value: int32ltd
             # Public CAs (api.github.com) and *.dev.test (ZITADEL), both.
             - name: SSL_CERT_FILE

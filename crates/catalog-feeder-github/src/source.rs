@@ -87,10 +87,35 @@ impl GitHub {
         }
     }
 
-    /// Every repository of `org`.
-    pub async fn repositories(&self, org: &str) -> Result<Vec<Value>, FeedError> {
+    /// Where an account's repositories and events are: `/orgs/<name>` for an
+    /// organisation, `/users/<name>` for a person (`GET /users/<name>`
+    /// answers for both, with its `type`).
+    pub async fn account(&self, name: &str) -> Result<Account, FeedError> {
+        match self.get(&format!("/users/{name}"), None).await? {
+            Answer::Body(v, _, _) => Ok(if v["type"] == "Organization" {
+                Account {
+                    base: format!("/orgs/{name}"),
+                    repo_filter: "all",
+                    events: "events",
+                }
+            } else {
+                Account {
+                    base: format!("/users/{name}"),
+                    repo_filter: "owner",
+                    events: "events/public",
+                }
+            }),
+            _ => Err(unavailable(format!("account {name} not found"))),
+        }
+    }
+
+    /// Every repository of `account`.
+    pub async fn repositories(&self, account: &Account) -> Result<Vec<Value>, FeedError> {
         let mut out = Vec::new();
-        let mut next = Some(format!("/orgs/{org}/repos?per_page=100&type=all"));
+        let mut next = Some(format!(
+            "{}/repos?per_page=100&type={}",
+            account.base, account.repo_filter
+        ));
         while let Some(url) = next.take() {
             match self.get(&url, None).await? {
                 Answer::Body(v, _, link) => {
@@ -98,7 +123,7 @@ impl GitHub {
                     next = link.as_deref().and_then(next_link);
                 }
                 Answer::NotFound => {
-                    return Err(unavailable(format!("organisation {org} not found")));
+                    return Err(unavailable(format!("{} not found", account.base)));
                 }
                 Answer::NotModified => {}
             }
@@ -115,6 +140,18 @@ impl GitHub {
     }
 }
 
+/// An organisation's or a person's API paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    /// `/orgs/<name>` or `/users/<name>`.
+    pub base: String,
+    /// The `type` filter for repositories: all of an organisation's, the
+    /// ones a person owns.
+    pub repo_filter: &'static str,
+    /// The events path under `base`.
+    pub events: &'static str,
+}
+
 /// The `rel="next"` URL of a `Link` header.
 fn next_link(link: &str) -> Option<String> {
     link.split(',').find_map(|part| {
@@ -128,29 +165,43 @@ fn next_link(link: &str) -> Option<String> {
     })
 }
 
-/// One organisation, as the catalog source `github`.
+/// One organisation or person, as the catalog source `github`.
 #[derive(Debug)]
 pub struct GitHubSource {
     github: GitHub,
-    org: String,
+    owner: String,
+    account: Mutex<Option<Account>>,
     etag: Mutex<Option<String>>,
 }
 
 impl GitHubSource {
-    /// The repositories of `org`.
-    pub fn new(github: GitHub, org: impl Into<String>) -> Self {
+    /// The repositories of `owner`, an organisation or a person.
+    pub fn new(github: GitHub, owner: impl Into<String>) -> Self {
         Self {
             github,
-            org: org.into(),
+            owner: owner.into(),
+            account: Mutex::new(None),
             etag: Mutex::new(None),
         }
+    }
+
+    /// The owner's paths, looked up once.
+    async fn account(&self) -> Result<Account, FeedError> {
+        let mut cached = self.account.lock().await;
+        if let Some(a) = cached.as_ref() {
+            return Ok(a.clone());
+        }
+        let a = self.github.account(&self.owner).await?;
+        *cached = Some(a.clone());
+        Ok(a)
     }
 }
 
 #[async_trait::async_trait]
 impl Scanner for GitHubSource {
     async fn scan(&self, run: &mut Run) -> Result<Vec<(String, String)>, FeedError> {
-        for repo in self.github.repositories(&self.org).await? {
+        let account = self.account().await?;
+        for repo in self.github.repositories(&account).await? {
             run.observe(model::repository(&repo)).await?;
         }
         Ok(Vec::new())
@@ -164,12 +215,13 @@ impl Poller for GitHubSource {
     }
 
     async fn poll(&self, cursor: Option<String>) -> Result<Poll, FeedError> {
-        let url = format!("/orgs/{}/events?per_page=100", self.org);
+        let account = self.account().await?;
+        let url = format!("{}/{}?per_page=100", account.base, account.events);
         let mut etag = self.etag.lock().await;
         let events = match self.github.get(&url, etag.as_deref()).await? {
             Answer::NotModified => return Ok(Poll::Changes(ChangeSet::new())),
             Answer::NotFound => {
-                return Err(unavailable(format!("organisation {} not found", self.org)));
+                return Err(unavailable(format!("{url} not found")));
             }
             Answer::Body(v, tag, _) => {
                 *etag = tag;
